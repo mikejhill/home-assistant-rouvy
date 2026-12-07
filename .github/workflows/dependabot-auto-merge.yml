@@ -1,0 +1,67 @@
+name: Dependabot auto-merge
+
+# pull_request_target runs the default branch's copy of this workflow, so a
+# Dependabot PR that changes it or bumps fetch-metadata cannot run its own
+# version with a write token. Never check out the PR here.
+on: pull_request_target # zizmor: ignore[dangerous-triggers] -- no checkout, no PR input in shell
+
+permissions: {}
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - id: check
+        name: Decide
+        env:
+          DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
+        run: |
+          commits=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits?per_page=100")
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)
+          if [ "$head" != "$HEAD_SHA" ]; then
+            echo "Superseded by $head; the run for that commit decides."
+            echo "action=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # fetch-metadata reads only the first commit, so require exactly one
+          # verified Dependabot commit, and judge every updated dependency.
+          single=$(jq 'length == 1 and .[0].author.login == "dependabot[bot]" and .[0].commit.verification.verified == true' <<< "$commits")
+          eligible=$(jq 'length > 0 and all(.[]; .packageEcosystem == "github_actions"
+            or .updateType == "version-update:semver-patch"
+            or .updateType == "version-update:semver-minor")' <<< "${DEPS:-[]}")
+          if [ "$single" = true ] && [ "$eligible" = true ]; then
+            echo "action=arm" >> "$GITHUB_OUTPUT"
+          else
+            echo "action=disarm" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Arm auto-merge
+        if: steps.check.outputs.action == 'arm'
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+      - name: Leave this update for a person
+        if: ${{ !cancelled() && steps.check.outputs.action != 'arm' && steps.check.outputs.action != 'none' }}
+        run: |
+          # Act only for the live head: an older run must not undo a newer decision.
+          state=$(gh pr view "$PR_URL" --json headRefOid,autoMergeRequest)
+          if [ "$(jq -r .headRefOid <<< "$state")" != "$HEAD_SHA" ]; then
+            echo "Superseded; the run for the current head decides."
+          elif [ "$(jq '.autoMergeRequest != null' <<< "$state")" = true ]; then
+            gh pr merge --disable-auto "$PR_URL"
+          fi
