@@ -80,7 +80,7 @@ jobs:
       artifact-id: ${{ steps.dist.outputs.artifact-id }}
     steps:
     - *id001
-    - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
     - name: Build approved release without write credentials
       run: |
         uv sync --locked
