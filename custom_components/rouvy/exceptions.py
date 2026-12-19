@@ -1,10 +1,10 @@
-"""Exception hierarchy for the Rouvy API client."""
+"""Exception hierarchy for calls to Rouvy."""
 
 from __future__ import annotations
 
 
 class RouvyError(Exception):
-    """Base class for every error raised by rouvy_api."""
+    """Base class for every error a call to Rouvy can raise."""
 
 
 class RouvyConnectionError(RouvyError):

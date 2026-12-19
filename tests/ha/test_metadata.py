@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from importlib.metadata import distribution, version
 from pathlib import Path
 from typing import Final, cast
 
@@ -14,7 +15,6 @@ import yaml
 from custom_components.rouvy.config_flow import _ERROR_KEYS
 from custom_components.rouvy.sensor import SENSORS
 from custom_components.rouvy.services import QUERY_SERVICES, UPDATE_SERVICES
-from rouvy_api import __version__
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 INTEGRATION: Final = ROOT / "custom_components" / "rouvy"
@@ -165,15 +165,19 @@ class TestPackaging:
     """Versions and HACS metadata."""
 
     def test_versions_agree(self) -> None:
-        """pyproject, the library, and the integration manifest share one version."""
+        """Pyproject and the integration manifest share one version."""
         pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         manifest = MetadataFiles.json("manifest.json")
 
-        assert pyproject["project"]["version"] == __version__ == manifest["version"]
+        assert pyproject["project"]["version"] == manifest["version"]
 
-    def test_manifest_requirements_empty(self) -> None:
-        """The integration ships its own client, so it installs nothing from PyPI."""
-        assert MetadataFiles.json("manifest.json")["requirements"] == []
+    def test_manifest_pins_the_coda_that_tests_use(self) -> None:
+        """Home Assistant installs exactly the coda version the tests ran against."""
+        if distribution("codapact-rouvy").read_text("direct_url.json") is not None:
+            pytest.skip("The coda is installed from its repository until it is on PyPI")
+        requirements = MetadataFiles.json("manifest.json")["requirements"]
+
+        assert requirements == [f"codapact-rouvy=={version('codapact-rouvy')}"]
 
     def test_hacs_metadata(self) -> None:
         """hacs.json names the integration and pins a minimum Home Assistant version."""

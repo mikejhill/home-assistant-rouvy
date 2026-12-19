@@ -31,7 +31,7 @@ from custom_components.rouvy.coordinator import (
     RouvySnapshot,
 )
 from custom_components.rouvy.entity import RouvyEntity
-from custom_components.rouvy.rouvy_api import (
+from custom_components.rouvy.models import (
     Activity,
     ActivityTypeTotals,
     Event,
@@ -168,8 +168,6 @@ SENSOR_SECTIONS: Final[dict[str, str]] = {
             "total_activities",
             "career_level",
             "total_xp",
-            "friends_count",
-            "friends_online",
         ),
         "overview",
     ),
@@ -178,6 +176,7 @@ SENSOR_SECTIONS: Final[dict[str, str]] = {
     **dict.fromkeys(("favorite_routes_count", "routes_online_riders"), "favorite_routes"),
     "career_achievements": "achievements",
     "career_trophies": "trophies",
+    **dict.fromkeys(("friends_count", "friends_online"), "friends"),
     **dict.fromkeys(("power_zones", "hr_zones"), "zones"),
     **dict.fromkeys(("connected_apps_count", "connected_apps_active"), "connected_apps"),
 }
@@ -485,13 +484,13 @@ SENSORS: tuple[RouvySensorDescription, ...] = (
         key="friends_count",
         translation_key="friends_count",
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda s: s.overview.friends.total if s.overview and s.overview.friends else None,
+        value_fn=lambda s: s.friends.total if s.friends else None,
     ),
     RouvySensorDescription(
         key="friends_online",
         translation_key="friends_online",
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda s: s.overview.friends.online if s.overview and s.overview.friends else None,
+        value_fn=lambda s: s.friends.online if s.friends else None,
     ),
     # Configuration
     RouvySensorDescription(

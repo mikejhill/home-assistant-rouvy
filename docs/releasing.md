@@ -12,7 +12,7 @@ to users as an update.
 3. As `mikejhill`, run **Actions → Prepare release PR → Run workflow** on `main`
    with that version, for example `2.1.0`.
 4. Review the resulting `release/v2.1.0` pull request. Preparation updates the
-   package/integration version, changelog, lockfile and vendored library, and
+   project and integration version, changelog, and lockfile, and
    runs `poe check`. A separate job creates the release branch and PR through
    the GitHub API; it never pushes a commit to `main`.
 5. Wait for the dispatched read-only CI and its `ci-pass` check, then merge the
@@ -22,11 +22,17 @@ Preparation stops if `main` advances before the PR is created. Start a fresh
 preparation in that case. An existing release branch is never force-updated;
 review or finish the existing PR instead.
 
+## Update the coda
+
+`manifest.json` requires an exact `codapact-rouvy` version. To take a new one,
+change it there and in `pyproject.toml`, run `uv lock`, and run `poe check`. The
+version must be on PyPI before the integration is released.
+
 ## Automatic publication
 
 The Release workflow detects the merged version change, checks out that exact
-commit, re-runs CI and builds the wheel, sdist and integration ZIP without
-publishing credentials. A separate publisher consumes the immutable artifact
+commit, re-runs CI and packs the integration ZIP without publishing
+credentials. A separate publisher consumes the immutable artifact
 ID from the same run, checks that the commit is still on `main`, creates the
 version tag at that SHA and publishes the changelog notes and files. It does
 not check out or run repository code with its write token.

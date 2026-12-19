@@ -12,16 +12,14 @@ from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, Supp
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
+from custom_components.rouvy.client import ProfileUpdate, RouvyClient
 from custom_components.rouvy.const import DOMAIN
 from custom_components.rouvy.coordinator import RouvyDataUpdateCoordinator, RouvyRuntimeData
-from custom_components.rouvy.rouvy_api import (
+from custom_components.rouvy.exceptions import RouvyError, RouvyValidationError
+from custom_components.rouvy.models import (
     AccountPrivacy,
     FtpSource,
     JsonValue,
-    ProfileUpdate,
-    RouvyClient,
-    RouvyError,
-    RouvyValidationError,
     UnitSystem,
     ZoneType,
 )

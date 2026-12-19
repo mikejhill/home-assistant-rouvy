@@ -186,7 +186,6 @@ class ProfileOverview(JsonExportable):
     year_totals: PeriodTotals | None = None
     month_totals: PeriodTotals | None = None
     career: CareerProgress | None = None
-    friends: FriendsSummary | None = None
 
 
 @dataclass(frozen=True, slots=True)

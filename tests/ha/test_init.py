@@ -12,8 +12,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.rouvy.const import DOMAIN, UPDATE_INTERVAL
 from custom_components.rouvy.coordinator import RouvyRuntimeData
-from rouvy_api.config import Endpoint
 from tests.support.fake_rouvy import VALID_EMAIL, FakeRouvy
+from tests.support.rouvy_payloads import Endpoint
 
 
 class TestSetup:

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from rouvy_api import RouvyClient
+from custom_components.rouvy.client import RouvyClient
 
 pytestmark = [pytest.mark.live, pytest.mark.asyncio(loop_scope="module")]
 
@@ -41,7 +41,6 @@ class TestLiveReads:
         await live_client.get_connected_apps()
         await live_client.get_weekly_activity_stats(now.year, now.month)
         await live_client.get_challenges()
-        await live_client.get_routes()
         assert all(r.favorite for r in await live_client.get_favorite_routes())
         events = await live_client.get_events()
         assert all(e.event_id and e.starts_at for e in events)
@@ -49,3 +48,4 @@ class TestLiveReads:
         assert all(w.week_start and w.week_end for w in weeks)
         await live_client.get_achievements()
         await live_client.get_trophies()
+        await live_client.get_friends()

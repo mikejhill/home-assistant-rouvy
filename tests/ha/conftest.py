@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.rouvy.api import RouvyClientFactory
 from custom_components.rouvy.const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
-from custom_components.rouvy.rouvy_api import ClientConfig
-from rouvy_api import ClientConfig as LibraryClientConfig
 from tests.support.fake_rouvy import VALID_EMAIL, VALID_PASSWORD
 
 FROZEN_NOW = "2026-10-10T12:00:00+00:00"
@@ -31,14 +26,8 @@ def frozen_time(freezer: FrozenDateTimeFactory) -> FrozenDateTimeFactory:
 
 
 @pytest.fixture(autouse=True)
-def portal(client_config: LibraryClientConfig) -> Iterator[ClientConfig]:
-    """Point the integration's client factory at the fake portal."""
-    original = RouvyClientFactory.config
-    RouvyClientFactory.config = ClientConfig(
-        base_url=client_config.base_url, timeout_s=client_config.timeout_s
-    )
-    yield RouvyClientFactory.config
-    RouvyClientFactory.config = original
+def use_portal(portal: None) -> None:
+    """Run every HA test against the fake portal."""
 
 
 @pytest.fixture

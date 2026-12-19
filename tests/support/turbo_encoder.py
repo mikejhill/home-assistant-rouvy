@@ -8,14 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 
-from rouvy_api.turbo_stream import (
-    NAN,
-    NEGATIVE_INFINITY,
-    NEGATIVE_ZERO,
-    NULL,
-    POSITIVE_INFINITY,
-    UNDEFINED,
-)
+# Indexes that stand for values without a slot of their own
+NAN: Final = -2
+NEGATIVE_INFINITY: Final = -3
+NEGATIVE_ZERO: Final = -4
+NULL: Final = -5
+POSITIVE_INFINITY: Final = -6
+UNDEFINED: Final = -7
 
 type EncodedValue = (
     bool
@@ -57,7 +56,7 @@ UNDEFINED_VALUE: Final = Undefined()
 
 
 class TurboStreamEncoder:
-    """Flatten Python values into turbo-stream text (the inverse of TurboStreamDecoder)."""
+    """Flatten Python values into turbo-stream text."""
 
     def __init__(self) -> None:
         self._values: list[FlatValue] = []
