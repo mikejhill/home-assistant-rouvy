@@ -6,6 +6,8 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from syrupy.assertion import SnapshotAssertion
+from syrupy.extensions.amber import AmberSnapshotExtension
 
 from custom_components.rouvy.const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from tests.support.fake_rouvy import VALID_EMAIL, VALID_PASSWORD
@@ -28,6 +30,16 @@ def frozen_time(freezer: FrozenDateTimeFactory) -> FrozenDateTimeFactory:
 @pytest.fixture(autouse=True)
 def use_portal(portal: None) -> None:
     """Run every HA test against the fake portal."""
+
+
+@pytest.fixture
+def snapshot(snapshot: SnapshotAssertion) -> SnapshotAssertion:
+    """Read snapshots from ``__snapshots__``.
+
+    Both syrupy and the HA plugin define this fixture with different folders, and the order
+    in which pytest loads them, which varies by machine, would otherwise pick the folder.
+    """
+    return snapshot.use_extension(AmberSnapshotExtension)
 
 
 @pytest.fixture
