@@ -173,8 +173,8 @@ jobs:
         run: uv run scripts/release.py bundle dist/rouvy.zip
       - name: Check that the pack holds a loadable integration
         run: |
-          unzip -q dist/rouvy.zip -d unpacked/custom_components/rouvy
-          diff -r --exclude=__pycache__ custom_components/rouvy unpacked/custom_components/rouvy
+          unzip -q dist/rouvy.zip -d unpacked
+          diff -r --exclude=__pycache__ custom_components/rouvy unpacked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dist
