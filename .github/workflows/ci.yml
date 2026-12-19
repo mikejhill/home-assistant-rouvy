@@ -28,7 +28,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   quality:
-    name: Lint, complexity, types, vendoring
+    name: Lint, complexity, types
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,8 +44,6 @@ jobs:
         run: uv run poe lint
       - name: Strict type check (ty, every rule = error)
         run: uv run poe typecheck
-      - name: Vendored library matches src/rouvy_api
-        run: uv run poe vendor-check
 
   test:
     name: Tests (${{ matrix.os }})
@@ -62,7 +60,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
       - run: uv sync --locked
-      - name: Unit, HA, UX, property and e2e tests (coverage >= 95%)
+      - name: Unit, HA, UX and e2e tests (coverage >= 95%)
         run: uv run poe test --junit-xml=test-results.xml
       - name: Upload raw test report (read-only CI)
         if: always()
@@ -121,7 +119,6 @@ jobs:
               path.write_text(head + "## [Unreleased]\n\n- Dry-run placeholder.\n" + rest, encoding="utf-8")
           PY
           uv run scripts/release.py prepare 99.0.0
-          uv run poe vendor
           uv run pytest tests/scripts tests/ha/test_metadata.py --no-cov -q
           uv run scripts/release.py notes 99.0.0
 
@@ -157,7 +154,10 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
-      - run: uv export --locked --no-dev --no-emit-project --format requirements-txt > runtime-requirements.txt
+      # The coda comes from its repository until it is on PyPI; pip-audit reads only PyPI releases
+      - run: >-
+          uv export --locked --no-dev --no-emit-project --no-emit-package codapact-rouvy
+          --format requirements-txt > runtime-requirements.txt
       - run: uvx pip-audit --requirement runtime-requirements.txt --strict
 
   build:
@@ -169,9 +169,12 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
-      - run: uv build
-      - name: Smoke-test the built CLI
-        run: uvx --from "$(ls dist/*.whl)" rouvy-api --help
+      - name: Pack the integration
+        run: uv run scripts/release.py bundle dist/rouvy.zip
+      - name: Check that the pack holds a loadable integration
+        run: |
+          unzip -q dist/rouvy.zip -d unpacked
+          diff -r --exclude=__pycache__ custom_components/rouvy unpacked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dist

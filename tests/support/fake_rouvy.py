@@ -14,8 +14,7 @@ from typing import Final
 
 from aiohttp import web
 
-from rouvy_api.config import Endpoint
-from tests.support.rouvy_payloads import RouvyPayloads
+from tests.support.rouvy_payloads import Endpoint, RouvyPayloads
 
 SESSION_COOKIE: Final = "rouvy_session"
 BLOCKED_AGENT_MARKERS: Final = ("python-requests", "aiohttp", "homeassistant/")
@@ -46,6 +45,8 @@ class FakeRouvyState:
     failures: dict[str, int] = field(default_factory=dict)
     latency_s: float = 0.0
     issue_session_cookie: bool = True
+    required_header: tuple[str, str] | None = None
+    action_body: str | None = None
     requests: list[RecordedRequest] = field(default_factory=list)
     login_count: int = 0
 
@@ -75,16 +76,30 @@ class FakeRouvy:
     # Handlers
 
     async def _guard(self, request: web.Request) -> web.Response | None:
-        """Record the request, apply latency, and reject blocked user agents."""
+        """Record the request, then apply latency, the firewall, and planned failures."""
         agent = request.headers.get("User-Agent", "")
         form = {k: str(v) for k, v in (await request.post()).items()}
         path = request.path_qs.lstrip("/")
         self.state.requests.append(RecordedRequest(request.method, path, form, agent))
         if self.state.latency_s:
             await asyncio.sleep(self.state.latency_s)
-        if any(marker in agent.lower() for marker in BLOCKED_AGENT_MARKERS):
-            return web.Response(status=403, text=FIREWALL_PAGE, content_type="text/html")
+        if not self._passes_firewall(request, agent):
+            return web.Response(
+                status=403,
+                text=FIREWALL_PAGE,
+                content_type="text/html",
+                headers={"cf-mitigated": "challenge"},
+            )
+        if path in self.state.failures:
+            return web.Response(status=self.state.failures[path], text="error")
         return None
+
+    def _passes_firewall(self, request: web.Request, agent: str) -> bool:
+        """Refuse generic libraries, and programs without a header Rouvy assigned."""
+        if any(marker in agent.lower() for marker in BLOCKED_AGENT_MARKERS):
+            return False
+        required = self.state.required_header
+        return required is None or request.headers.get(required[0]) == required[1]
 
     async def _login(self, request: web.Request) -> web.Response:
         """Authenticate a form login."""
@@ -113,12 +128,10 @@ class FakeRouvy:
         if (blocked := await self._guard(request)) is not None:
             return blocked
         path = request.path_qs.lstrip("/")
-        if path in self.state.failures:
-            return web.Response(status=self.state.failures[path], text="error")
         if request.cookies.get(SESSION_COOKIE) not in self.state.sessions:
             return self._turbo(self._payloads.sign_in_redirect(path), status=202)
         if request.method == "POST" and path != Endpoint.ACTIVITY_STATS:
-            return self._turbo(self._payloads.action_ok())
+            return self._turbo(self.state.action_body or self._payloads.action_ok())
         body = self.state.bodies.get(path.partition("?")[0])
         if body is None:
             return web.Response(status=404, text="Not Found", content_type=TURBO_CONTENT_TYPE)

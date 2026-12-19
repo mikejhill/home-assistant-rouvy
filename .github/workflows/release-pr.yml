@@ -35,12 +35,11 @@ jobs:
         PY
       env:
         VERSION: ${{ inputs.version }}
-    - name: Prepare and validate version/changelog/vendor files
+    - name: Prepare and validate version/changelog files
       run: |
         uv run scripts/release.py prepare "$VERSION"
         uv lock
         uv sync --locked
-        uv run poe vendor
         uv run poe check
       env:
         VERSION: ${{ inputs.version }}
@@ -54,7 +53,7 @@ jobs:
         untracked=subprocess.check_output(['git','ls-files','--others','--exclude-standard','-z']).decode().split('\0')
         files=[]
         for name in sorted(set(filter(None,tracked+untracked))):
-            assert name in ['pyproject.toml','uv.lock','CHANGELOG.md','src/rouvy_api/_version.py'] or name.startswith('custom_components/rouvy/'), 'Unexpected prepared path'
+            assert name in ['pyproject.toml','uv.lock','CHANGELOG.md','custom_components/rouvy/manifest.json'], 'Unexpected prepared path'
             assert all(x not in ['..','.',''] for x in pathlib.PurePosixPath(name).parts)
             path=pathlib.Path(name); assert path.is_file() and not path.is_symlink(), 'Deletion/symlink not allowed'
             tracked_mode=subprocess.check_output(['git','ls-files','-s','--',name]).decode().split()
@@ -102,7 +101,7 @@ jobs:
           if (typeof d.version !== 'string' || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(d.version) || d.base !== context.sha || !Array.isArray(d.files) || !d.files.length || d.files.length>500) throw new Error('Invalid preparation identity');
           const seen=new Set(); let total=0;
           for (const f of d.files) {
-            const allowed=['pyproject.toml','uv.lock','CHANGELOG.md','src/rouvy_api/_version.py'].includes(f.path) || /^custom_components\/rouvy\//.test(f.path);
+            const allowed=['pyproject.toml','uv.lock','CHANGELOG.md','custom_components/rouvy/manifest.json'].includes(f.path);
             if (typeof f.path!=='string' || !allowed || !/^[A-Za-z0-9_./-]+$/.test(f.path) || f.path.split('/').some(x=>['..','.',''].includes(x)) || seen.has(f.path) || !['100644','100755'].includes(f.mode) || typeof f.content!=='string' || f.content.length>2800000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(f.content)) throw new Error('Invalid file');
             seen.add(f.path); total+=f.content.length;
           }
@@ -121,6 +120,6 @@ jobs:
           const made=await github.rest.git.createTree({owner,repo,base_tree:base.data.tree.sha,tree});
           const commit=await github.rest.git.createCommit({owner,repo,parents:[d.base],tree:made.data.sha,message:`chore(release): v${d.version}`});
           await github.rest.git.createRef({owner,repo,ref:`refs/heads/${branch}`,sha:commit.data.sha});
-          const pr=await github.rest.pulls.create({owner,repo,head:branch,base:'main',title:`chore(release): v${d.version}`,body:'Prepared from trusted main without publish credentials. Review this version/changelog/vendor diff and merge after ci-pass succeeds. Publication runs automatically after merge. No automatic approval or merge.'});
+          const pr=await github.rest.pulls.create({owner,repo,head:branch,base:'main',title:`chore(release): v${d.version}`,body:'Prepared from trusted main without publish credentials. Review this version/changelog diff and merge after ci-pass succeeds. Publication runs automatically after merge. No automatic approval or merge.'});
           await github.rest.actions.createWorkflowDispatch({owner,repo,workflow_id:'ci.yml',ref:branch});
           core.notice(`Review ${pr.data.html_url}; read-only CI dispatched on ${commit.data.sha}`);

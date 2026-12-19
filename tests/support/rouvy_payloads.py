@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
-from rouvy_api.config import Endpoint
 from tests.support.turbo_encoder import (
     UNDEFINED_VALUE,
     Deferred,
@@ -15,13 +15,31 @@ from tests.support.turbo_encoder import (
     TurboStreamEncoder,
 )
 
+
+class Endpoint(StrEnum):
+    """The website addresses behind the operations the integration uses."""
+
+    LOGIN = "login.data"
+    ACCOUNT = "user-settings/notifications.data"
+    USER_SETTINGS = "user-settings.data"
+    USER_SETTINGS_ACTION = "user-settings.data?index"
+    ZONES = "user-settings/zones.data"
+    CONNECTED_APPS = "user-settings/connected-apps.data"
+    PROFILE_OVERVIEW = "profile/overview.data"
+    ACTIVITY_STATS = "resources/activity-stats.data"
+    CHALLENGES = "challenges/status/available.data"
+    FAVORITE_ROUTES = "routes/collection/favourite.data"
+    EVENTS = "events.data"
+    ACHIEVEMENTS = "profile/achievements.data"
+    TROPHIES = "profile/trophies.data"
+
+
 FIXTURES_DIR: Final = Path(__file__).resolve().parent.parent / "fixtures"
 CAPTURED: Final[dict[str, str]] = {
     Endpoint.USER_SETTINGS: "user-settings-data.txt",
     Endpoint.ZONES: "user-settings-zones-data.txt",
     Endpoint.CONNECTED_APPS: "user-settings-connected-apps-data.txt",
     Endpoint.PROFILE_OVERVIEW: "profile-overview-data.txt",
-    "resources/activities-pagination.data": "activities-pagination-data.txt",
 }
 # Real captures from a test account (no joined events, trophies, or activity), used by parser tests
 CAPTURED_EXTRA: Final[dict[str, str]] = {
@@ -37,7 +55,7 @@ CHALLENGE_SLUG: Final = "october-climb-2026"
 
 
 class RouvyPayloads:
-    """Build response bodies for every endpoint the client uses."""
+    """Build response bodies for every endpoint the integration uses."""
 
     def __init__(self, today: date | None = None) -> None:
         self._today = today or datetime.now(UTC).date()
@@ -54,7 +72,7 @@ class RouvyPayloads:
             {
                 Endpoint.ACTIVITY_STATS: self.activity_stats(),
                 Endpoint.CHALLENGES: self.challenges(),
-                Endpoint.ROUTES: self.routes(),
+                Endpoint.ACCOUNT: self.account(),
                 Endpoint.FAVORITE_ROUTES: self.favorite_routes(),
                 Endpoint.EVENTS: self.events(),
                 Endpoint.ACHIEVEMENTS: self.achievements(),
@@ -95,14 +113,9 @@ class RouvyPayloads:
         page = {"challenges": items, "now": start}
         return self.route_page("routes/_main.challenges.status.$status", page)
 
-    def routes(self) -> str:
-        """Return two favorite routes and one other route."""
-        items: list[EncodedValue] = [
-            self._route(96000, "Col du Galibier", favorite=True, online=12),
-            self._route(96001, "Alpe d'Huez", favorite=True, online=30),
-            self._route(96002, "Flat Loop", favorite=False, online=4),
-        ]
-        return self.route_page("routes/_main.routes._index", {"routes": items})
+    def account(self) -> str:
+        """Return the signed-in account, which every page carries in its layout."""
+        return self.route_page("routes/_main.user-settings.notifications", {})
 
     def favorite_routes(self) -> str:
         """Return the favourites collection with two routes."""
@@ -151,14 +164,17 @@ class RouvyPayloads:
                 ],
             }
         }
-        return self.route_page("routes/_main.profile.achievements", page)
+        return self.route_page("routes/_main.profile.($id).achievements", page)
 
     def trophies(self) -> str:
-        """Return four trophies."""
+        """Return the first four of 26 trophies."""
         trophies: list[EncodedValue] = [
             {"routeId": f"r{i}", "type": "GOLD", "value": i} for i in range(4)
         ]
-        return self.route_page("routes/_main.profile.trophies", {"trophies": trophies})
+        return self.route_page(
+            "routes/_main.profile.($id).trophies",
+            {"trophiesData": {"trophies": trophies, "totalCount": 26}},
+        )
 
     # Auth pages
 

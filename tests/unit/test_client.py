@@ -6,85 +6,58 @@ import asyncio
 import socket
 from datetime import date
 
-import aiohttp
 import pytest
+from codapact.runtime import HttpRequest
+from codapact_rouvy._account import HeaderSigner
 
-from rouvy_api import (
-    AccountPrivacy,
-    ClientConfig,
-    Credentials,
-    Endpoint,
-    FtpSource,
-    ProfileUpdate,
+from custom_components.rouvy.api import RouvyClientFactory
+from custom_components.rouvy.client import ProfileUpdate, RouvyClient
+from custom_components.rouvy.exceptions import (
     RouvyAccountDisabledError,
     RouvyApiError,
     RouvyBlockedError,
-    RouvyClient,
     RouvyConnectionError,
     RouvyInvalidCredentialsError,
+    RouvyRateLimitedError,
     RouvyResponseError,
     RouvySessionError,
     RouvyValidationError,
-    UnitSystem,
-    ZoneType,
 )
+from custom_components.rouvy.models import AccountPrivacy, FtpSource, UnitSystem, ZoneType
+from tests.support.clients import Clients
 from tests.support.fake_rouvy import VALID_EMAIL, VALID_PASSWORD, FakeRouvy
-from tests.support.rouvy_payloads import CHALLENGE_SLUG, EVENT_ID, RouvyPayloads
-
-
-class ClientFactory:
-    """Create clients with custom settings against the fake portal."""
-
-    @staticmethod
-    def create(
-        session: aiohttp.ClientSession,
-        config: ClientConfig,
-        *,
-        password: str = VALID_PASSWORD,
-    ) -> RouvyClient:
-        """Return a client."""
-        return RouvyClient(Credentials(VALID_EMAIL, password), session, config=config)
-
-
-@pytest.fixture
-async def session(client_config: ClientConfig) -> aiohttp.ClientSession:
-    """A session with a cookie jar that accepts the fake portal's cookies."""
-    return aiohttp.ClientSession(cookie_jar=client_config.cookie_jar())
+from tests.support.rouvy_payloads import CHALLENGE_SLUG, EVENT_ID, Endpoint, RouvyPayloads
 
 
 class TestLogin:
     """Authentication outcomes."""
 
-    async def test_login_identifies_the_project(
+    async def test_login_identifies_the_program(
         self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy
     ) -> None:
-        """Login posts the credentials with the project user agent and verifies the session."""
-        await rouvy_client.login()
+        """Signing in posts the credentials under the coda's own name, then reads the profile."""
+        profile = await rouvy_client.validate_credentials()
 
-        login, check = fake_rouvy.state.requests[:2]
+        login, check = fake_rouvy.state.requests
         assert login.path == Endpoint.LOGIN
         assert login.form == {"email": VALID_EMAIL, "password": VALID_PASSWORD}
-        assert login.user_agent.startswith("home-assistant-rouvy/")
+        assert login.user_agent.startswith("codapact-rouvy/")
         assert check.path == Endpoint.USER_SETTINGS
-        assert rouvy_client.is_authenticated
-        assert rouvy_client.email == VALID_EMAIL
+        assert profile.email == "rider@example.com"
 
-    async def test_invalid_credentials(
-        self, session: aiohttp.ClientSession, client_config: ClientConfig
-    ) -> None:
-        """A wrong password raises RouvyInvalidCredentialsError."""
-        async with session:
-            client = ClientFactory.create(session, client_config, password="nope")
-            with pytest.raises(RouvyInvalidCredentialsError):
-                await client.login()
-            assert not client.is_authenticated
+    async def test_invalid_credentials(self, clients: Clients) -> None:
+        """A wrong password raises RouvyInvalidCredentialsError without repeating it."""
+        with pytest.raises(RouvyInvalidCredentialsError) as excinfo:
+            await clients.create(password="wrong-password").validate_credentials()
+
+        assert "wrong-password" not in str(excinfo.value)
 
     async def test_disabled_account(self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy) -> None:
         """A disabled account raises RouvyAccountDisabledError."""
         fake_rouvy.state.disabled_accounts.add(VALID_EMAIL)
 
         with pytest.raises(RouvyAccountDisabledError):
-            await rouvy_client.login()
+            await rouvy_client.validate_credentials()
 
     async def test_no_session_cookie(
         self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy
@@ -92,23 +65,57 @@ class TestLogin:
         """Accepted credentials without a session raise RouvySessionError."""
         fake_rouvy.state.issue_session_cookie = False
 
-        with pytest.raises(RouvySessionError, match="did not start a session"):
-            await rouvy_client.login()
+        with pytest.raises(RouvySessionError, match="started no session"):
+            await rouvy_client.validate_credentials()
 
-    async def test_blocked_user_agent(
-        self, session: aiohttp.ClientSession, client_config: ClientConfig
+    async def test_sign_ins_limited(self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy) -> None:
+        """HTTP 429 for the sign-in raises RouvyRateLimitedError."""
+        fake_rouvy.state.failures[Endpoint.LOGIN] = 429
+
+        with pytest.raises(RouvyRateLimitedError):
+            await rouvy_client.validate_credentials()
+
+
+class TestFirewall:
+    """Rouvy's firewall, and the slot for whatever Rouvy asks of a known program."""
+
+    async def test_challenge_is_reported(
+        self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy
     ) -> None:
-        """A generic library user agent is rejected by the firewall (why v1 broke)."""
-        config = ClientConfig(base_url=client_config.base_url, user_agent="python-requests/2.32")
-        async with session:
-            with pytest.raises(RouvyBlockedError):
-                await ClientFactory.create(session, config).login()
+        """A browser check raises RouvyBlockedError after a single attempt."""
+        fake_rouvy.state.required_header = ("X-Rouvy-Key", "assigned")
 
-    async def test_validate_credentials_returns_profile(self, rouvy_client: RouvyClient) -> None:
-        """validate_credentials logs in and returns the profile."""
-        profile = await rouvy_client.validate_credentials()
+        with pytest.raises(RouvyBlockedError):
+            await rouvy_client.validate_credentials()
 
-        assert profile.email == "rider@example.com"
+        assert len(fake_rouvy.state.requests) == 1
+
+    async def test_signer_adds_assigned_headers_to_every_request(
+        self, clients: Clients, fake_rouvy: FakeRouvy, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With Rouvy's header configured, both the sign-in and the reads pass."""
+        fake_rouvy.state.required_header = ("X-Rouvy-Key", "assigned")
+        monkeypatch.setattr(RouvyClientFactory, "signer", HeaderSigner({"X-Rouvy-Key": "assigned"}))
+
+        profile = await clients.create().validate_credentials()
+
+        assert profile.max_heart_rate == 190
+
+    async def test_signer_sees_the_whole_request(
+        self, clients: Clients, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A signature can cover the method and address of each request."""
+        seen: list[tuple[str, str]] = []
+
+        def sign(request: HttpRequest) -> HttpRequest:
+            seen.append((request.method, request.url.rsplit("/", 1)[-1]))
+            return request
+
+        monkeypatch.setattr(RouvyClientFactory, "signer", staticmethod(sign))
+
+        await clients.create().validate_credentials()
+
+        assert seen == [("POST", "login.data"), ("GET", "user-settings.data")]
 
 
 class TestSessionRenewal:
@@ -130,22 +137,10 @@ class TestSessionRenewal:
         self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy
     ) -> None:
         """Concurrent requests after expiry log in only once."""
-        await rouvy_client.login()
+        await rouvy_client.get_user_profile()
         fake_rouvy.state.expire_sessions()
 
         await asyncio.gather(*(rouvy_client.get_user_profile() for _ in range(5)))
-
-        assert fake_rouvy.state.login_count == 2
-
-    async def test_unauthorized_status_relogs(
-        self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy
-    ) -> None:
-        """HTTP 401 also triggers a new login, and a persistent 401 is a session error."""
-        await rouvy_client.login()
-        fake_rouvy.state.failures[Endpoint.EVENTS] = 401
-
-        with pytest.raises(RouvySessionError, match="after logging in again"):
-            await rouvy_client.get_events()
 
         assert fake_rouvy.state.login_count == 2
 
@@ -153,11 +148,12 @@ class TestSessionRenewal:
         self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy
     ) -> None:
         """If reads keep redirecting to sign-in after a new login, give up with a session error."""
-        await rouvy_client.login()
         fake_rouvy.state.bodies[Endpoint.EVENTS] = RouvyPayloads().sign_in_redirect("events.data")
 
         with pytest.raises(RouvySessionError):
             await rouvy_client.get_events()
+
+        assert fake_rouvy.state.login_count == 2
 
 
 class TestTransportErrors:
@@ -172,50 +168,52 @@ class TestTransportErrors:
 
         assert excinfo.value.status == 500
 
+    async def test_rate_limit(self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy) -> None:
+        """HTTP 429 raises RouvyRateLimitedError."""
+        fake_rouvy.state.failures[Endpoint.CHALLENGES] = 429
+
+        with pytest.raises(RouvyRateLimitedError):
+            await rouvy_client.get_challenges()
+
     async def test_timeout(
-        self, session: aiohttp.ClientSession, client_config: ClientConfig, fake_rouvy: FakeRouvy
+        self, clients: Clients, fake_rouvy: FakeRouvy, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A slow portal raises RouvyConnectionError."""
         fake_rouvy.state.latency_s = 1.0
-        config = ClientConfig(base_url=client_config.base_url, timeout_s=0.1)
-        async with session:
-            with pytest.raises(RouvyConnectionError, match="Timed out"):
-                await ClientFactory.create(session, config).login()
+        monkeypatch.setattr(RouvyClientFactory, "timeout_s", 0.1)
+
+        with pytest.raises(RouvyConnectionError):
+            await clients.create().validate_credentials()
 
     async def test_connection_refused(
-        self, session: aiohttp.ClientSession, socket_enabled: None
+        self, clients: Clients, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An unreachable portal raises RouvyConnectionError."""
-        del socket_enabled
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        config = ClientConfig(base_url=f"http://127.0.0.1:{port}")
-        async with session:
-            with pytest.raises(RouvyConnectionError, match="Could not reach"):
-                await ClientFactory.create(session, config).login()
+        monkeypatch.setattr(RouvyClientFactory, "origin", f"http://127.0.0.1:{port}")
 
-    async def test_unexpected_read_redirect(
+        with pytest.raises(RouvyConnectionError):
+            await clients.create().validate_credentials()
+
+    async def test_unreadable_answer(
         self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy
     ) -> None:
-        """A read that redirects somewhere other than sign-in is a response error."""
-        fake_rouvy.state.bodies[Endpoint.TROPHIES] = RouvyPayloads().redirect("/onboarding")
+        """A page in an unknown format is a response error."""
+        fake_rouvy.state.bodies[Endpoint.TROPHIES] = "not turbo-stream"
 
-        with pytest.raises(RouvyResponseError, match="/onboarding"):
+        with pytest.raises(RouvyResponseError):
             await rouvy_client.get_trophies()
 
-    async def test_action_form_error(
-        self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy
-    ) -> None:
-        """An action that returns a form error raises RouvyApiError."""
-        fake_rouvy.state.bodies["form-error.data"] = RouvyPayloads.encode(
+    async def test_rejected_form(self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy) -> None:
+        """A change that Rouvy answers with a form error raises RouvyApiError."""
+        fake_rouvy.state.action_body = RouvyPayloads.encode(
             {"data": {"status": "error", "error": {"timezone": ["Invalid"]}}}
         )
-        await rouvy_client.login()
 
-        # The fake answers POSTs with success, so read the error body via GET semantics
-        with pytest.raises(RouvyApiError, match="rejected the update"):
-            await rouvy_client.get_payload("form-error.data")
+        with pytest.raises(RouvyApiError):
+            await rouvy_client.update_timezone("Europe/Prague")
 
 
 class TestReads:
@@ -229,24 +227,17 @@ class TestReads:
         assert len((await rouvy_client.get_profile_overview()).recent_activities) == 10
         assert len(await rouvy_client.get_weekly_activity_stats(2026, 10)) == 2
         assert len(await rouvy_client.get_challenges()) == 3
-        assert len(await rouvy_client.get_routes()) == 3
         assert len(await rouvy_client.get_favorite_routes()) == 2
         assert (await rouvy_client.get_events())[0].event_id == EVENT_ID
         assert (await rouvy_client.get_achievements()).earned == 2
-        assert (await rouvy_client.get_trophies()).total == 4
-        assert (await rouvy_client.get_payload("events.data")).find("featuredEvents") is not None
+        assert (await rouvy_client.get_trophies()).total == 26
+        assert (await rouvy_client.get_friends()).total == 3
 
     @pytest.mark.parametrize(("year", "month"), [(2026, 0), (2026, 13), (1999, 5)])
     async def test_invalid_month(self, rouvy_client: RouvyClient, year: int, month: int) -> None:
         """Invalid months are rejected before any request."""
         with pytest.raises(RouvyValidationError):
             await rouvy_client.get_weekly_activity_stats(year, month)
-
-    @pytest.mark.parametrize("path", ["https://evil.example/x.data", "../x.data", "events"])
-    async def test_invalid_raw_path(self, rouvy_client: RouvyClient, path: str) -> None:
-        """Raw reads only accept relative .data routes."""
-        with pytest.raises(RouvyValidationError):
-            await rouvy_client.get_payload(path)
 
 
 class TestWrites:
@@ -291,8 +282,9 @@ class TestWrites:
         self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy, payloads: RouvyPayloads
     ) -> None:
         """If the profile lacks a height, a weight-only change asks for it."""
-        fake_rouvy.state.bodies[Endpoint.USER_SETTINGS] = payloads.encode(
-            {"userProfile": {"weight": 80}}
+        fake_rouvy.state.bodies[Endpoint.USER_SETTINGS] = payloads.route_page(
+            "routes/_main.user-settings._index",
+            {"userProfile": {"weight": 80}},
         )
 
         with pytest.raises(RouvyValidationError, match="weight and height"):
@@ -320,8 +312,9 @@ class TestWrites:
         self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy, payloads: RouvyPayloads
     ) -> None:
         """Missing gender or country must be supplied, never invented; birth date is optional."""
-        fake_rouvy.state.bodies[Endpoint.USER_SETTINGS] = payloads.encode(
-            {"userProfile": {"userName": "rider1"}}
+        fake_rouvy.state.bodies[Endpoint.USER_SETTINGS] = payloads.route_page(
+            "routes/_main.user-settings._index",
+            {"userProfile": {"userName": "rider1"}},
         )
 
         with pytest.raises(RouvyValidationError, match="username, gender, and country"):
@@ -427,11 +420,13 @@ class TestWrites:
         self, rouvy_client: RouvyClient, fake_rouvy: FakeRouvy, payloads: RouvyPayloads
     ) -> None:
         """With a manual FTP, power zone updates resend the FTP value."""
-        fake_rouvy.state.bodies[Endpoint.USER_SETTINGS] = payloads.encode(
-            {"userProfile": {"ftpSource": "MANUAL", "ftp": 240}}
+        fake_rouvy.state.bodies[Endpoint.USER_SETTINGS] = payloads.route_page(
+            "routes/_main.user-settings._index",
+            {"userProfile": {"ftpSource": "MANUAL", "ftp": 240}},
         )
-        fake_rouvy.state.bodies[Endpoint.ZONES] = payloads.encode(
-            {"config": {"power": {"value": 240, "zones": [{"value": 55}]}}}
+        fake_rouvy.state.bodies[Endpoint.ZONES] = payloads.route_page(
+            "routes/_main.user-settings.zones",
+            {"config": {"power": {"value": 240, "zones": [{"value": 55}]}}},
         )
 
         await rouvy_client.update_zones(ZoneType.POWER, [56])
@@ -484,44 +479,3 @@ class TestWrites:
         """Identifiers that could escape the URL path are rejected."""
         with pytest.raises(RouvyValidationError):
             await rouvy_client.register_challenge(slug)
-
-
-class TestConfiguration:
-    """Credentials and configuration value objects."""
-
-    def test_password_hidden_in_repr(self) -> None:
-        """repr(Credentials) never shows the password."""
-        assert VALID_PASSWORD not in repr(Credentials(VALID_EMAIL, VALID_PASSWORD))
-
-    @pytest.mark.parametrize(("email", "password"), [("no-at-sign", "x"), ("a@b.c", "")])
-    def test_invalid_credentials(self, email: str, password: str) -> None:
-        """Unusable credentials are rejected."""
-        with pytest.raises(ValueError, match="Credentials"):
-            Credentials(email, password)
-
-    @pytest.mark.parametrize(
-        ("base_url", "timeout"),
-        [("ftp://x", 1.0), ("relative/path", 1.0), ("https://x", 0.0)],
-    )
-    def test_invalid_config(self, base_url: str, timeout: float) -> None:
-        """Bad URLs and timeouts are rejected."""
-        with pytest.raises(ValueError, match="must be"):
-            ClientConfig(base_url=base_url, timeout_s=timeout)
-
-    async def test_cookie_jar_for_ip_host(self) -> None:
-        """IP hosts get a jar that accepts their cookies; names get a normal jar."""
-        assert ClientConfig(base_url="http://127.0.0.1:8123").cookie_jar()._unsafe
-        assert not ClientConfig().cookie_jar()._unsafe
-
-    def test_url(self) -> None:
-        """url() joins paths without doubling slashes."""
-        assert ClientConfig(base_url="https://x/").url("/a.data") == "https://x/a.data"
-
-    async def test_open_owns_session(self, client_config: ClientConfig) -> None:
-        """RouvyClient.open yields a working client and closes its session."""
-        async with RouvyClient.open(
-            Credentials(VALID_EMAIL, VALID_PASSWORD), config=client_config
-        ) as client:
-            profile = await client.get_user_profile()
-
-        assert profile.max_heart_rate == 190

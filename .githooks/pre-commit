@@ -6,10 +6,9 @@
 set -e
 
 if command -v uv >/dev/null 2>&1; then
-  echo "[pre-commit] ruff format / lint, vendored library"
+  echo "[pre-commit] ruff format / lint"
   uv run --quiet poe format-check
   uv run --quiet poe lint
-  uv run --quiet poe vendor-check
 else
   echo "[pre-commit] WARNING: uv not found; skipping Python checks"
 fi

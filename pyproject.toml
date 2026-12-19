@@ -1,45 +1,36 @@
 [project]
 name = "home-assistant-rouvy"
 version = "2.0.2"
-description = "Async Rouvy API client, CLI, and Home Assistant integration for the Rouvy indoor cycling platform."
+description = "Home Assistant integration for the Rouvy indoor cycling platform."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.14.2"
 authors = [{ name = "Mike Hill" }]
-keywords = ["rouvy", "home-assistant", "cycling", "turbo-stream"]
+keywords = ["rouvy", "home-assistant", "cycling"]
 classifiers = [
     "Development Status :: 4 - Beta",
-    "Framework :: AsyncIO",
     "Programming Language :: Python :: 3.14",
-    "Typing :: Typed",
 ]
-dependencies = ["aiohttp>=3.12", "python-dotenv>=1.1"]
+dependencies = ["codapact-rouvy"]
 
 [project.urls]
 Homepage = "https://github.com/mikejhill/home-assistant-rouvy"
 Issues = "https://github.com/mikejhill/home-assistant-rouvy/issues"
 
-[project.scripts]
-rouvy-api = "rouvy_api.cli.application:Application.main"
-
-[build-system]
-requires = ["uv_build>=0.11.0,<0.13"]
-build-backend = "uv_build"
-
 [tool.uv]
+package = false # HACS installs custom_components/rouvy; nothing is published to PyPI
 # homeassistant (pulled in by pytest-homeassistant-custom-component) pins Pillow exactly;
 # the pinned 12.3.0 has known CVEs fixed in 13.0.0. Remove once the test harness pins a
 # Home Assistant release that ships Pillow >= 13.
 override-dependencies = ["pillow>=13.0.0"]
 
-[tool.uv.build-backend]
-module-name = "rouvy_api"
+[tool.uv.sources]
+# Remove once 0.1.0 is on PyPI, and pin the version that manifest.json requires
+codapact-rouvy = { git = "https://github.com/mikejhill/codapact-rouvy", rev = "6033fdc6401cc63c4d3be7144e843eaad7d34006" }
 
 [dependency-groups]
 dev = [
-    "aioresponses>=0.7.8",
-    "hypothesis>=6.150",
     "poethepoet>=0.48",
     "pytest>=9.0",
     "pytest-asyncio>=1.2",
@@ -47,6 +38,7 @@ dev = [
     "pytest-cov>=7.0",
     "pytest-homeassistant-custom-component>=0.13.371",
     "pytest-timeout>=2.4",
+    "python-dotenv>=1.1",
     "ruff>=0.17",
     "ty>=0.0.86",
 ]
@@ -60,8 +52,7 @@ docs = [
 [tool.ruff]
 target-version = "py314"
 line-length = 100
-src = ["src", "tests", "."]
-extend-exclude = ["custom_components/rouvy/rouvy_api"]
+src = ["."]
 
 [tool.ruff.lint]
 select = [
@@ -109,7 +100,6 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
-    "TID251",  # HA tests import homeassistant
     "S101",    # pytest asserts
     "PLR2004", # literal expected values
     "SLF001",  # tests may inspect internals of fakes
@@ -121,7 +111,6 @@ ignore = [
     "S106",    # fake credentials for the fake portal
 ]
 "scripts/**" = ["T20"]
-"custom_components/**" = ["TID251"] # HA imports are the point of the integration
 "custom_components/rouvy/const.py" = ["S105"] # CONF_PASSWORD is a config key, not a secret
 
 [tool.ruff.lint.pydocstyle]
@@ -129,10 +118,6 @@ convention = "google"
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
-
-[tool.ruff.lint.flake8-tidy-imports.banned-api]
-"homeassistant".msg = "rouvy_api must stay independent of Home Assistant."
-"requests".msg = "Use aiohttp; the library is async-only."
 
 [tool.ruff.lint.mccabe]
 max-complexity = 8
@@ -144,7 +129,7 @@ max-returns = 6
 max-statements = 40
 
 [tool.ruff.lint.isort]
-known-first-party = ["rouvy_api", "custom_components", "tests"]
+known-first-party = ["custom_components", "tests"]
 
 [tool.ruff.format]
 docstring-code-format = true
@@ -152,8 +137,7 @@ docstring-code-format = true
 # ty
 
 [tool.ty.src]
-include = ["src", "custom_components", "tests", "scripts"]
-exclude = ["custom_components/rouvy/rouvy_api"]
+include = ["custom_components", "tests", "scripts"]
 
 [tool.ty.rules]
 all = "error"
@@ -186,8 +170,7 @@ filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 # Coverage
 
 [tool.coverage.run]
-source = ["rouvy_api", "custom_components.rouvy"]
-omit = ["custom_components/rouvy/rouvy_api/*"]
+source = ["custom_components.rouvy"]
 branch = true
 
 [tool.coverage.report]
@@ -204,13 +187,11 @@ format-check = { cmd = "ruff format --check .", help = "Check formatting" }
 lint = { cmd = "ruff check .", help = "Lint, including cyclomatic complexity and security rules" }
 lint-fix = { cmd = "ruff check . --fix", help = "Lint and auto-fix" }
 typecheck = { cmd = "ty check", help = "Strict type check" }
-vendor = { cmd = "uv run scripts/vendor_library.py", help = "Copy src/rouvy_api into the integration" }
-vendor-check = { cmd = "uv run scripts/vendor_library.py --check", help = "Fail if the vendored library is stale" }
-test = { cmd = "pytest --cov --cov-report=term-missing --cov-report=xml", help = "Unit, HA, UX, property and e2e tests with coverage" }
+test = { cmd = "pytest --cov --cov-report=term-missing --cov-report=xml", help = "Unit, HA, UX, and e2e tests with coverage" }
 perf = { cmd = "pytest tests/perf -m perf --benchmark-enable --no-cov", help = "Performance budgets and benchmarks" }
 contract = { cmd = "pytest tests/contract -m contract -p no:randomly", help = "Live unauthenticated canaries against rouvy.com" }
 live = { cmd = "pytest tests/live -m live", help = "Live authenticated read-only smoke tests" }
 docs = { cmd = "mkdocs build --strict", help = "Build the documentation site (strict)" }
 docs-serve = { cmd = "mkdocs serve", help = "Preview the documentation site locally" }
-fix = { sequence = ["format", "lint-fix", "vendor"], help = "Auto-fix formatting, lint, and vendoring" }
-check = { sequence = ["format-check", "lint", "typecheck", "vendor-check", "test", "perf"], help = "Run every offline quality gate" }
+fix = { sequence = ["lint-fix", "format"], help = "Auto-fix formatting and lint" }
+check = { sequence = ["format-check", "lint", "typecheck", "test", "perf"], help = "Run every offline quality gate" }

@@ -1,32 +1,28 @@
-"""Navigation helpers over decoded Remix single-fetch payloads."""
+"""Typed access to the objects Rouvy answers with."""
 
 from __future__ import annotations
 
 import math
-from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from typing import Final
 
-from rouvy_api.turbo_stream import TaggedValue, TurboStreamDecoder, TurboValue
-
-_REDIRECT_TAG: Final = "SingleFetchRedirect"
 _DISPLAY_FORMAT: Final = "%b %d, %Y, %I:%M %p UTC"
 
 
 class Fields:
-    """Typed, forgiving accessors over one decoded JSON object."""
+    """Typed, forgiving accessors over one object, by the names Rouvy uses."""
 
-    def __init__(self, data: Mapping[str, TurboValue]) -> None:
+    def __init__(self, data: Mapping[str, object]) -> None:
         self._data = data
 
     @classmethod
-    def wrap(cls, value: TurboValue) -> Fields | None:
+    def wrap(cls, value: object) -> Fields | None:
         """Return Fields for a dict value, otherwise None."""
         return cls(value) if isinstance(value, dict) else None
 
     @property
-    def raw(self) -> Mapping[str, TurboValue]:
+    def raw(self) -> Mapping[str, object]:
         """Return the underlying mapping."""
         return self._data
 
@@ -118,85 +114,3 @@ class Fields:
                 return None
         stamp = self.timestamp(key)
         return stamp.date() if stamp else None
-
-
-class Payload:
-    """A decoded single-fetch response with helpers to locate data inside it."""
-
-    def __init__(self, root: TurboValue) -> None:
-        self._root = root
-
-    @classmethod
-    def parse(cls, text: str) -> Payload:
-        """Decode a turbo-stream body.
-
-        Raises:
-            RouvyResponseError: If the body is not valid turbo-stream.
-        """
-        return cls(TurboStreamDecoder().decode(text))
-
-    @property
-    def root(self) -> TurboValue:
-        """Return the decoded root value."""
-        return self._root
-
-    @property
-    def redirect_location(self) -> str | None:
-        """Return the target of a single-fetch redirect response, if this is one."""
-        target: TurboValue = self._root
-        if isinstance(target, TaggedValue) and target.tag == _REDIRECT_TAG and target.args:
-            target = target.args[0]
-        fields = Fields.wrap(target)
-        if fields is None or not fields.has("status"):
-            return None
-        return fields.text("redirect")
-
-    @property
-    def action_data(self) -> Fields | None:
-        """Return the ``data`` object of an action (form POST) response."""
-        root = Fields.wrap(self._root)
-        return root.mapping("data") if root else None
-
-    def find(self, key: str) -> TurboValue:
-        """Return the value of the shallowest occurrence of ``key`` (breadth-first)."""
-        return next(self._search(key), None)
-
-    def find_fields(self, key: str) -> Fields | None:
-        """Return the shallowest object stored under ``key``."""
-        return next((Fields(v) for v in self._search(key) if isinstance(v, dict)), None)
-
-    def find_records(self, key: str) -> list[Fields] | None:
-        """Return the shallowest list stored under ``key`` as objects, or None if absent."""
-        for value in self._search(key):
-            if isinstance(value, list):
-                return [Fields(item) for item in value if isinstance(item, dict)]
-        return None
-
-    def objects_with(self, key: str) -> Iterator[Fields]:
-        """Yield every object (breadth-first) that contains ``key``."""
-        for node in self._walk():
-            if isinstance(node, dict) and key in node:
-                yield Fields(node)
-
-    # Internals
-
-    def _search(self, key: str) -> Iterator[TurboValue]:
-        """Yield values stored under ``key`` in breadth-first order."""
-        for node in self._walk():
-            if isinstance(node, dict) and key in node:
-                yield node[key]
-
-    def _walk(self) -> Iterator[TurboValue]:
-        """Yield every container node once, breadth-first, tolerating cycles."""
-        queue: deque[TurboValue] = deque([self._root])
-        seen: set[int] = set()
-        while queue:
-            node = queue.popleft()
-            if id(node) in seen:
-                continue
-            seen.add(id(node))
-            yield node
-            if isinstance(node, dict):
-                queue.extend(v for v in node.values() if isinstance(v, dict | list))
-            elif isinstance(node, list):
-                queue.extend(v for v in node if isinstance(v, dict | list))

@@ -7,17 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- One place (`RouvyClientFactory.signer`) for a header or signature that Rouvy
+  assigns to the integration, applied to every request including sign-in.
+
+### Changed
+
+- The integration calls Rouvy through the published `codapact-rouvy` client
+  instead of its own copy of a library. Entities, actions, and settings are
+  unchanged.
+- Dependabot no longer tries to bump pytest and pytest-asyncio on their own;
+  the Home Assistant test harness pins both, so those updates always failed.
+- Updated hassfest, markdownlint-cli2 and github-script actions.
+
+### Removed
+
+- **Breaking:** the `rouvy-api` CLI and the `rouvy_api` library. Use
+  [codapact-rouvy](https://github.com/mikejhill/codapact-rouvy), which covers the
+  whole website.
+
+### Fixed
+
+- Trophies counts all trophies instead of only the first page.
+- Friends and Online friends read the account that Rouvy now sends them with.
+- A firewall block says that only Rouvy can lift it.
+
 ### Security
 
 - Refreshed the lockfile: aiohttp 3.14.5, and patched anyio, certifi, urllib3
   and uv in the development environment. Pillow (pinned by the Home Assistant
   test harness) is overridden to 13.0.0 to clear its known CVEs.
-
-### Changed
-
-- Dependabot no longer tries to bump pytest and pytest-asyncio on their own;
-  the Home Assistant test harness pins both, so those updates always failed.
-- Updated hassfest, markdownlint-cli2 and github-script actions.
 
 ## [2.0.2] - 2026-10-11
 

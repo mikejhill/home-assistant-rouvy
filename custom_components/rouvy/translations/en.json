@@ -32,8 +32,8 @@
       "invalid_auth": "Rouvy did not accept this email and password.",
       "account_disabled": "This Rouvy account is disabled.",
       "rate_limited": "Rouvy is temporarily blocking sign-in attempts. Wait a few minutes and try again.",
-      "blocked": "The Rouvy firewall rejected the request. Rouvy may have changed its site; check for an integration update.",
-      "auth_flow_changed": "Rouvy accepted the password but did not start a session. Rouvy may have changed its sign-in flow; check for an integration update.",
+      "blocked": "Rouvy's firewall refuses programs such as Home Assistant. Check for an integration update; only Rouvy can allow the integration through.",
+      "auth_flow_changed": "Rouvy could not complete the sign-in. Try again later. If it keeps failing, check for an integration update.",
       "cannot_connect": "Could not reach Rouvy. Check your internet connection and try again.",
       "unknown": "Unexpected error. Check the Home Assistant log for details."
     },

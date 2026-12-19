@@ -13,7 +13,9 @@
   "loggers": [
     "custom_components.rouvy"
   ],
-  "requirements": [],
+  "requirements": [
+    "codapact-rouvy==0.1.0"
+  ],
   "single_config_entry": true,
   "version": "2.0.2"
 }

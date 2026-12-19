@@ -1,70 +1,70 @@
 # Architecture
 
 ```text
-src/rouvy_api/                 Async library (source of truth, no Home Assistant imports)
-├── turbo_stream.py            Spec-correct turbo-stream v2 decoder (promises, dates, sentinels, cycles)
-├── payload.py                 Payload (breadth-first key search, redirects) and Fields (typed accessors)
-├── parsers.py                 Payload -> frozen dataclass models, located by key name, not route id
-├── models.py                  Immutable models with as_json()
-├── auth.py                    HTTP status classification and login-response interpretation
-├── client.py                  RouvyClient: login, session verification, re-auth lock, reads, writes
-├── config.py                  ClientConfig, Credentials, Endpoint paths, User-Agent
-└── cli/                       rouvy-api command-line interface
+codapact-rouvy (PyPI)          Generated client for riders.rouvy.com: addresses, forms, decoding,
+                               sign-in, session renewal, and errors
 
 custom_components/rouvy/       Home Assistant integration (HACS installs only this folder)
-├── rouvy_api/                 Generated copy of src/rouvy_api (without cli/); never edit by hand
-├── api.py                     RouvyClientFactory: client + dedicated aiohttp session
-├── coordinator.py             Polls hourly: profile (required) + 9 optional sections concurrently
+├── api.py                     RouvyClientFactory: builds the coda's client and sign-in; signer slot
+├── client.py                  RouvyClient: runs coda calls in the executor, translates errors,
+│                              validates changes
+├── parsers.py                 Rouvy's answers -> immutable models
+├── fields.py                  Forgiving, typed access to fields that Rouvy may rename or drop
+├── models.py                  Immutable models with as_json()
+├── exceptions.py              Errors the config flow, coordinator, and actions handle
+├── coordinator.py             Polls hourly: profile (required) + 10 optional sections concurrently
 ├── sensor.py                  Sensor descriptions computed from an immutable RouvySnapshot
-├── services.py                Update and query actions with probatio schemas
+├── services.py                Update and query actions
 ├── config_flow.py             User, reauth, and reconfigure steps
 └── diagnostics.py             Redacted snapshot export
 ```
 
 ## Request flow
 
-1. `RouvyClient._request` takes the auth lock only to check or establish the
-   session, then sends requests concurrently.
-2. Login posts `email`/`password` to `login.data`. A rejected login is HTTP 200
-   with a form error carrying a Firebase code; `LoginResponseInterpreter` maps
-   the code to an exception. A success is then verified by reading
-   `user-settings.data`: a sign-in redirect there means no session was created
-   (`RouvySessionError`).
-3. A 401 or a redirect to `account.rouvy.com/sign-in` on a later read marks
-   the session generation stale; the first request to notice logs in again and
-   the others reuse the new session. A second failure raises `RouvySessionError`.
-4. Responses are decoded by `TurboStreamDecoder` and parsed by `RouvyParser`.
+1. The coda is synchronous, so `RouvyClient` runs each call in Home Assistant's
+   executor. At most four sections are fetched at the same time.
+2. The coda's `AccountLogin` signs in before the first request and keeps the
+   session's cookies in memory. When Rouvy ends the session, it signs in once
+   more for all waiting requests and sends them again.
+3. Answers arrive as decoded data with Rouvy's own field names. The coda's
+   response checks are off here: Rouvy adds and renames fields without notice,
+   and the parsers use whatever is present.
+4. Coda errors become integration errors, so a wrong password, a disabled
+   account, a firewall block, and an outage each get their own message.
 
-## Endpoints
+## Data sources
 
-| Data | Route | Notes |
-| --- | --- | --- |
-| Login | `login.data` (POST) | Form login; failures are HTTP 200 form errors |
-| Profile | `user-settings.data` | Also verifies the session after login |
-| Profile, units, privacy writes | `user-settings.data?index` (POST) | Intents `update-profile` (incl. timezone, language), `update-units`, `update-social` |
-| Zones and FTP | `user-settings/zones.data` (GET/POST) | |
-| Connected apps | `user-settings/connected-apps.data` | |
-| Activities, totals, career, friends | `profile/overview.data` | Deferred promises carry statistics and career |
-| Weekly stats | `resources/activity-stats.data` (POST) | Week bounds in display format, end exclusive |
-| Challenges | `challenges/status/available.data` | |
-| Favorite routes | `routes/collection/favourite.data` | |
-| Events | `events.data` | Joined, upcoming, and featured lists |
-| Achievements, trophies | `profile/achievements.data`, `profile/trophies.data` | |
+| Data | Coda operation |
+| --- | --- |
+| Profile | `account.get_settings` |
+| Profile, units, and privacy changes | `account.update_profile`, `account.update_body_metrics`, `account.update_privacy` |
+| Zones and FTP | `account.get_zones`, `account.update_zones` |
+| Connected apps | `account.list_connected_apps` |
+| Friends | `account.get_account` |
+| Activities, totals, career | `profile.get_overview` |
+| Weekly stats | `activities.get_month_stats` |
+| Challenges | `challenges.list_challenges`, `challenges.join_challenge` |
+| Favorite routes | `routes.get_collection` |
+| Events | `events.get_events_home`, `events.join_event`, `events.leave_event` |
+| Achievements, trophies | `profile.get_achievements`, `profile.get_trophies` |
 
-## Why the v1 login broke (October 2026)
+The website addresses behind them are in the
+[API definition](https://github.com/mikejhill/codapact-rouvy).
 
-- Rouvy's Cloudflare firewall started rejecting generic library user agents
-  (`python-requests`, `aiohttp`, `HomeAssistant/… aiohttp/…`) with HTTP 403.
-- The `/_root.data` route the v1 client called after login was removed (404),
-  so every login failed.
-- v1 treated any HTTP status below 400 as a successful login, but Rouvy
-  reports wrong passwords as HTTP 200 form errors, so bad credentials looked
-  like a mystery session failure.
+## Rouvy's firewall
 
-v2 sends a project-identifying user agent, drops `/_root.data`, verifies the
-session explicitly, and maps login errors precisely. The daily contract canary
-(`tests/contract`) covers all three behaviours without an account.
+`RouvyClientFactory.signer` is the slot for what Rouvy asks of a known program.
+It receives each request, sign-in included, right before it is sent, and returns
+it with a header or signature. Fixed headers need one line:
+
+```python
+signer = HeaderSigner({"X-Name": "value"})  # from codapact_rouvy._account
+```
+
+A key belongs to the user, so it must not be committed: read it from the config
+entry. The integration never imitates a browser or solves a challenge.
 
 ## Decisions
 
-See [ADR 0001](adr/0001-vendored-library.md) and [ADR 0002](adr/0002-login-and-session-handling.md).
+See [ADR 0002](adr/0002-login-and-session-handling.md) and
+[ADR 0003](adr/0003-published-coda.md).
