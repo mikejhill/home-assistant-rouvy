@@ -122,5 +122,6 @@ jobs:
           const commit=await github.rest.git.createCommit({owner,repo,parents:[d.base],tree:made.data.sha,message:`chore(release): v${d.version}`});
           await github.rest.git.createRef({owner,repo,ref:`refs/heads/${branch}`,sha:commit.data.sha});
           const pr=await github.rest.pulls.create({owner,repo,head:branch,base:'main',title:`chore(release): v${d.version}`,body:'Prepared from trusted main without publish credentials. Review this version/changelog/vendor diff and merge after ci-pass succeeds. Publication runs automatically after merge. No automatic approval or merge.'});
-          await github.rest.actions.createWorkflowDispatch({owner,repo,workflow_id:'ci.yml',ref:branch});
-          core.notice(`Review ${pr.data.html_url}; read-only CI dispatched on ${commit.data.sha}`);
+          // A PR opened with this token starts no workflows, so start each required one.
+          for (const workflow_id of ['ci.yml','security.yml','codeql.yml']) await github.rest.actions.createWorkflowDispatch({owner,repo,workflow_id,ref:branch});
+          core.notice(`Review ${pr.data.html_url}; CI, security, and CodeQL checks dispatched on ${commit.data.sha}`);
