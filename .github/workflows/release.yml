@@ -23,7 +23,7 @@ jobs:
       publish: ${{ steps.target.outputs.publish }}
     steps:
     - &id001
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
         fetch-depth: 0
@@ -80,7 +80,7 @@ jobs:
       artifact-id: ${{ steps.dist.outputs.artifact-id }}
     steps:
     - *id001
-    - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+    - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
     - name: Build approved release without write credentials
       run: |
         uv sync --locked
@@ -91,7 +91,7 @@ jobs:
         git diff --exit-code
       env:
         VERSION: ${{ needs.target.outputs.version }}
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       id: dist
       with:
         name: trusted-release
@@ -110,7 +110,7 @@ jobs:
     permissions:
       contents: write
     steps:
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         artifact-ids: ${{ needs.build.outputs.artifact-id }}
         path: release
