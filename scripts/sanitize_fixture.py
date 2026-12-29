@@ -113,7 +113,6 @@ PERIOD_TOTALS: Final[dict[str, dict[str, float]]] = {
     },
 }
 ACTIVITY_START: Final = datetime(2026, 1, 31, 10, 0, tzinfo=UTC)
-ACTIVITY_START_MS: Final = int(ACTIVITY_START.timestamp() * 1000)
 ACTIVITY_LISTS: Final = ("activities", "outdoorActivities")
 LEVEL_TIME: Final = "2026-01-01 10:00:00"
 NOTIFICATION_TEXTS: Final = {
@@ -144,13 +143,16 @@ class TurboDocument:
         self.values: list[Flat] = []
         self._replaced: dict[tuple[int, Slot], Flat] = {}
         self._replaced_roots: dict[int, Flat] = {}
+        self._promises: dict[int, int] = {}
         for number, line in enumerate(text.strip().splitlines()):
             prefix, body = line.split(":", 1) if number else ("", line)
             chunk = json.loads(body)
             self._prefixes.append(f"{prefix}:" if number else "")
+            if prefix.startswith("P"):
+                self._promises[int(prefix[1:])] = number
             if isinstance(chunk, list):
                 start = len(self.values)
-                self.values.extend(chunk)
+                self.values.extend(self._normalized(value) for value in chunk)
                 self._chunks.append(list(range(start, len(self.values))))
             else:
                 self._chunks.append(chunk)
@@ -168,9 +170,17 @@ class TurboDocument:
             return [(n, i) for n, i in enumerate(value) if isinstance(i, int)]
         return []
 
+    def targets(self, owner: int) -> list[tuple[Slot, int]]:
+        """Return the slots of a container with deferred values resolved."""
+        return [(slot, self._follow(index)[1]) for slot, index in self.slots(owner)]
+
     def replace(self, owner: int, slot: Slot, value: Flat) -> None:
-        """Point one reference at a new value."""
-        self._replaced[owner, slot] = value
+        """Point one reference at a new value, on the line that holds it when deferred."""
+        line, _ = self._follow(dict(self.slots(owner))[slot])
+        if line is None:
+            self._replaced[owner, slot] = value
+        else:
+            self.replace_root(line, value)
 
     def roots(self) -> list[tuple[int, int]]:
         """Return the number of each line and the index of the value it holds."""
@@ -210,6 +220,38 @@ class TurboDocument:
 
     # Internals
 
+    def _follow(self, index: int) -> tuple[int | None, int]:
+        """Return the line and index of a deferred value, or no line for other values."""
+        line: int | None = None
+        seen: set[int] = set()
+        while index not in seen:
+            seen.add(index)
+            match self.at(index):
+                case ["P", int() | str() as promise, *_] if int(promise) in self._promises:
+                    line = self._promises[int(promise)]
+                    index = dict(self.roots())[line]
+                case _:
+                    break
+        return line, index
+
+    @classmethod
+    def _normalized(cls, value: Flat) -> Flat:
+        """Return a container with references written as text turned into numbers."""
+        if isinstance(value, dict):
+            return {key: cls._reference(target) for key, target in value.items()}
+        if isinstance(value, list) and value and not cls._is_literal(value):
+            # A string in first place is the tag of a typed value
+            first = value[0] if isinstance(value[0], str) else cls._reference(value[0])
+            return [first, *(cls._reference(target) for target in value[1:])]
+        return value
+
+    @staticmethod
+    def _reference(target: Flat) -> Flat:
+        """Return a reference as a number when it is written as text."""
+        if isinstance(target, str) and target.lstrip("-").isdigit():
+            return int(target)
+        return target
+
     @staticmethod
     def _is_literal(value: list[Flat]) -> bool:
         """Tell whether a list is a typed value that holds no references."""
@@ -236,7 +278,10 @@ class TurboDocument:
                 additions.setdefault(number, []).append(len(self.values))
                 self.values.append(value)
             self._redirect(self.values[owner], slot, stored[identity])
+        roots = dict(self.roots())
         for number, value in self._replaced_roots.items():
+            if json.dumps(self.at(roots[number])) == json.dumps(value):
+                continue
             chunk = self._chunks[number]
             self._chunks[number] = [len(self.values), *(chunk if isinstance(chunk, list) else [])]
             self.values.append(value)
@@ -314,7 +359,7 @@ class FixtureSanitizer:
             item
             for owner in objects
             for key in ACTIVITY_LISTS
-            for _, item in self._document.slots(self._child(owner, key))
+            for _, item in self._document.targets(self._child(owner, key))
         }
         return [i for i in objects if i in listed or "startUTC" in self._fields(i)]
 
@@ -325,7 +370,7 @@ class FixtureSanitizer:
             v for v in sorted(replacements, key=len, reverse=True) if len(v) >= MIN_TOKEN_LENGTH
         ]
         for owner in range(len(self._document.values)):
-            for slot, index in self._document.slots(owner):
+            for slot, index in self._document.targets(owner):
                 value = self._document.at(index)
                 if isinstance(value, str):
                     self._document.replace(owner, slot, self._scrub(value, replacements, tokens))
@@ -360,7 +405,7 @@ class FixtureSanitizer:
     def _mark_container(self, index: int, found: dict[str, str]) -> None:
         """Record every string inside a secret container."""
         if isinstance(self._document.at(index), dict):
-            for _, item in self._document.slots(index):
+            for _, item in self._document.targets(index):
                 self._mark(item, found)
                 self._mark_container(item, found)
 
@@ -388,7 +433,7 @@ class FixtureSanitizer:
             "workoutId": str(2000 + number),
             "routeThumbnail": MEDIA_URL,
         }
-        self._replace_texts(activity, texts)
+        self._replace_texts(activity, texts, start)
         self._replace_numbers(activity, ACTIVITY_NUMBERS, step=number)
         self._replace_numbers(self._child(activity, "total"), ACTIVITY_TOTALS, step=number)
         self._replace_texts(self._child(activity, "routeDetails"), {"thumbnail": MEDIA_URL})
@@ -406,14 +451,14 @@ class FixtureSanitizer:
     def _replace_totals(self, owner: int) -> None:
         """Replace yearly, monthly, and weekly totals."""
         for period, totals in PERIOD_TOTALS.items():
-            for _, total in self._document.slots(self._child(owner, period)):
+            for _, total in self._document.targets(self._child(owner, period)):
                 kind = self._document.at(self._child(total, "type"))
                 if isinstance(kind, str) and kind in totals:
                     self._replace_numbers(total, {"value": totals[kind]})
-        for _, kind_totals in self._document.slots(self._child(owner, "activityTypeStats")):
+        for _, kind_totals in self._document.targets(self._child(owner, "activityTypeStats")):
             self._replace_numbers(kind_totals, WEEKLY_TOTALS)
         if "activityTypeStats" in self._fields(owner):
-            for _, metric in self._document.slots(self._child(owner, "metrics")):
+            for _, metric in self._document.targets(self._child(owner, "metrics")):
                 self._replace_numbers(metric, {"value": 10})
 
     def _replace_history(self, owner: int) -> None:
@@ -421,13 +466,16 @@ class FixtureSanitizer:
         fields = self._fields(owner)
         if fields.keys() & {"userImpression", "teaser", "webActionUrl"}:
             self._replace_texts(owner, NOTIFICATION_TEXTS)
-            self._replace_texts(self._child(owner, "teaser"), NOTIFICATION_TEXTS)
+            for child in ("teaser", "notificationCenter"):
+                self._replace_texts(self._child(owner, child), NOTIFICATION_TEXTS)
         levels = {key: LEVEL_TIME for key in fields if re.fullmatch(r"level-\d+", key)}
         if "points" in fields:
             levels["completed"] = LEVEL_TIME
         self._replace_texts(owner, levels)
 
-    def _replace_texts(self, owner: int, texts: Mapping[str, str]) -> None:
+    def _replace_texts(
+        self, owner: int, texts: Mapping[str, str], moment: datetime = ACTIVITY_START
+    ) -> None:
         """Replace strings other than empty ones, and dates sent as typed values."""
         for key, (slot, index) in self._fields(owner).items():
             if key not in texts:
@@ -436,7 +484,7 @@ class FixtureSanitizer:
                 case str(value) if value:
                     self._document.replace(owner, slot, texts[key])
                 case ["D", *_]:
-                    self._document.replace(owner, slot, ["D", ACTIVITY_START_MS])
+                    self._document.replace(owner, slot, ["D", int(moment.timestamp() * 1000)])
 
     def _replace_numbers(self, owner: int, numbers: Mapping[str, float], step: int = 0) -> None:
         """Replace numbers other than zero, and keep them whole, fractional, or text."""
@@ -474,7 +522,7 @@ class FixtureSanitizer:
         """Return an object's key names mapped to their slot and value index."""
         fields: dict[str, tuple[Slot, int]] = {}
         if isinstance(self._document.at(owner), dict):
-            for slot, index in self._document.slots(owner):
+            for slot, index in self._document.targets(owner):
                 key = self._document.at(int(str(slot)[1:]))
                 if isinstance(key, str):
                     fields[key] = (slot, index)
