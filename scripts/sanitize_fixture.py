@@ -46,6 +46,7 @@ SENSITIVE_KEYS: Final = frozenset(
 SECRET_CONTAINER_KEYS: Final = frozenset({"ENV", "requestInfo", "notificationsPromise"})
 MEDIA_MARKERS: Final = ("firebasestorage", "token=", "activity_media", "/o/")
 MIN_TOKEN_LENGTH: Final = 6  # shorter values are too generic to scrub inside other strings
+BIRTH_DATE: Final = "1990-01-01"
 BIRTH_DATE_MS: Final = 631152000000  # 1990-01-01T00:00:00Z
 PLACEHOLDERS: Final = {
     "email": "rider@example.com",
@@ -113,7 +114,6 @@ PERIOD_TOTALS: Final[dict[str, dict[str, float]]] = {
     },
 }
 ACTIVITY_START: Final = datetime(2026, 1, 31, 10, 0, tzinfo=UTC)
-ACTIVITY_START_MS: Final = int(ACTIVITY_START.timestamp() * 1000)
 ACTIVITY_LISTS: Final = ("activities", "outdoorActivities")
 LEVEL_TIME: Final = "2026-01-01 10:00:00"
 NOTIFICATION_TEXTS: Final = {
@@ -144,13 +144,16 @@ class TurboDocument:
         self.values: list[Flat] = []
         self._replaced: dict[tuple[int, Slot], Flat] = {}
         self._replaced_roots: dict[int, Flat] = {}
+        self._deferred: dict[int, int] = {}
         for number, line in enumerate(text.strip().splitlines()):
             prefix, body = line.split(":", 1) if number else ("", line)
             chunk = json.loads(body)
             self._prefixes.append(f"{prefix}:" if number else "")
+            if number:
+                self._deferred[int(prefix[1:])] = number
             if isinstance(chunk, list):
                 start = len(self.values)
-                self.values.extend(chunk)
+                self.values.extend(self._normalized(value) for value in chunk)
                 self._chunks.append(list(range(start, len(self.values))))
             else:
                 self._chunks.append(chunk)
@@ -168,13 +171,22 @@ class TurboDocument:
             return [(n, i) for n, i in enumerate(value) if isinstance(i, int)]
         return []
 
+    def targets(self, owner: int) -> list[tuple[Slot, int]]:
+        """Return the slots of a container with deferred values and aliases resolved."""
+        return [(slot, self._follow(index)) for slot, index in self.slots(owner)]
+
     def replace(self, owner: int, slot: Slot, value: Flat) -> None:
-        """Point one reference at a new value."""
+        """Point one reference at a new value, in place of a deferred value or alias."""
         self._replaced[owner, slot] = value
 
     def roots(self) -> list[tuple[int, int]]:
         """Return the number of each line and the index of the value it holds."""
-        return [(n, c if isinstance(c, int) else c[0]) for n, c in enumerate(self._chunks)]
+        return [(number, self.root(number)) for number in range(len(self._chunks))]
+
+    def root(self, line: int) -> int:
+        """Return the index of the value that a line holds."""
+        chunk = self._chunks[line]
+        return chunk if isinstance(chunk, int) else chunk[0]
 
     def replace_root(self, line: int, value: Flat) -> None:
         """Make a line hold a new value."""
@@ -186,29 +198,73 @@ class TurboDocument:
         Call this once: it changes the document.
         """
         additions = self._apply()
-        used = self._reachable()
+        used, live = self._reachable()
         order: list[int] = []
-        lines: list[list[int] | int] = []
+        lines: dict[int, list[int] | int] = {}
         for number, chunk in enumerate(self._chunks):
             if isinstance(chunk, int):
-                lines.append(chunk)
+                if number in live:
+                    lines[number] = chunk
                 continue
             kept = [i for i in [*chunk, *additions.get(number, [])] if i in used]
             order.extend(kept)
-            lines.append(kept)
+            if kept:
+                lines[number] = kept
         position = {old: new for new, old in enumerate(order)}
-        rendered = [
-            position.get(line, line)
+        rendered = {
+            number: position.get(line, line)
             if isinstance(line, int)
             else [self._renumber(self.values[i], position) for i in line]
-            for line in lines
-        ]
+            for number, line in lines.items()
+        }
         return "".join(
-            f"{prefix}{json.dumps(body, separators=(',', ':'))}\n"
-            for prefix, body in zip(self._prefixes, rendered, strict=True)
+            f"{self._prefixes[number]}{json.dumps(body, separators=(',', ':'))}\n"
+            for number, body in rendered.items()
         )
 
     # Internals
+
+    def _follow(self, index: int) -> int:
+        """Return the index that a deferred value or an alias leads to."""
+        seen: set[int] = set()
+        while index not in seen:
+            seen.add(index)
+            match self.at(index):
+                case ["P", *_] as promise if (line := self._line_of(promise)) is not None:
+                    if self._prefixes[line].startswith("E"):
+                        break
+                    index = self.root(line)
+                case ["Z", int() as target, *_]:
+                    index = target
+                case _:
+                    break
+        return index
+
+    def _line_of(self, value: Flat) -> int | None:
+        """Return the line that settles a promise, or None for other values."""
+        match value:
+            case ["P", int() | str() as promise, *_]:
+                return self._deferred.get(int(promise))
+            case _:
+                return None
+
+    @classmethod
+    def _normalized(cls, value: Flat) -> Flat:
+        """Return a container with references written as text turned into numbers."""
+        if isinstance(value, dict):
+            return {key: cls._reference(target) for key, target in value.items()}
+        if isinstance(value, list) and value and not cls._is_literal(value):
+            # A string in first place is the tag of a typed value
+            first = value[0] if isinstance(value[0], str) else cls._reference(value[0])
+            return [first, *(cls._reference(target) for target in value[1:])]
+        return value
+
+    @staticmethod
+    def _reference(target: Flat) -> Flat:
+        """Return a reference as a number when it is written as text."""
+        if isinstance(target, str) and target.lstrip("-").isdigit():
+            return int(target)
+        return target
 
     @staticmethod
     def _is_literal(value: list[Flat]) -> bool:
@@ -227,7 +283,7 @@ class TurboDocument:
         stored: dict[tuple[int, str], int] = {}
         for (owner, slot), value in self._replaced.items():
             current = dict(self.slots(owner))[slot]
-            if json.dumps(self.at(current)) == json.dumps(value):
+            if json.dumps(self.at(self._follow(current))) == json.dumps(value):
                 continue
             number = chunk_of[owner]
             identity = (number, json.dumps(value))
@@ -236,7 +292,10 @@ class TurboDocument:
                 additions.setdefault(number, []).append(len(self.values))
                 self.values.append(value)
             self._redirect(self.values[owner], slot, stored[identity])
+        roots = dict(self.roots())
         for number, value in self._replaced_roots.items():
+            if json.dumps(self.at(roots[number])) == json.dumps(value):
+                continue
             chunk = self._chunks[number]
             self._chunks[number] = [len(self.values), *(chunk if isinstance(chunk, list) else [])]
             self.values.append(value)
@@ -254,10 +313,11 @@ class TurboDocument:
                 msg = f"Slot {slot!r} does not fit its container"
                 raise TypeError(msg)
 
-    def _reachable(self) -> set[int]:
-        """Return the indices that a line's root leads to."""
-        pending = [index for _, index in self.roots()]
+    def _reachable(self) -> tuple[set[int], set[int]]:
+        """Return the indices and lines that the first line's root leads to."""
+        pending = [self.root(0)]
         used: set[int] = set()
+        live = {0}
         while pending:
             index = pending.pop()
             if index in used or not 0 <= index < len(self.values):
@@ -267,7 +327,11 @@ class TurboDocument:
             value = self.values[index]
             if isinstance(value, dict):
                 pending.extend(int(key[1:]) for key in value)
-        return used
+            line = self._line_of(value)
+            if line is not None:
+                live.add(line)
+                pending.append(self.root(line))
+        return used, live
 
     def _renumber(self, value: Flat, position: dict[int, int]) -> Flat:
         """Return a value whose references follow the new order."""
@@ -314,7 +378,7 @@ class FixtureSanitizer:
             item
             for owner in objects
             for key in ACTIVITY_LISTS
-            for _, item in self._document.slots(self._child(owner, key))
+            for _, item in self._document.targets(self._child(owner, key))
         }
         return [i for i in objects if i in listed or "startUTC" in self._fields(i)]
 
@@ -339,12 +403,13 @@ class FixtureSanitizer:
     def _replacements(self) -> dict[str, str]:
         """Map each sensitive string to its placeholder."""
         found: dict[str, str] = {}
+        visited: set[int] = set()
         for owner in range(len(self._document.values)):
             for key, (_, index) in self._fields(owner).items():
                 if key in SENSITIVE_KEYS:
                     self._mark(index, found, PLACEHOLDERS.get(key, REDACTED))
                 elif key in SECRET_CONTAINER_KEYS:
-                    self._mark_container(index, found)
+                    self._mark_container(index, found, visited)
         return found
 
     def _mark(self, index: int, found: dict[str, str], placeholder: str = REDACTED) -> None:
@@ -357,12 +422,13 @@ class FixtureSanitizer:
         else:
             found[value] = placeholder
 
-    def _mark_container(self, index: int, found: dict[str, str]) -> None:
-        """Record every string inside a secret container."""
-        if isinstance(self._document.at(index), dict):
-            for _, item in self._document.slots(index):
+    def _mark_container(self, index: int, found: dict[str, str], visited: set[int]) -> None:
+        """Record every string inside a secret container, which may contain itself."""
+        if isinstance(self._document.at(index), dict) and index not in visited:
+            visited.add(index)
+            for _, item in self._document.targets(index):
                 self._mark(item, found)
-                self._mark_container(item, found)
+                self._mark_container(item, found, visited)
 
     @staticmethod
     def _scrub(value: str, replacements: dict[str, str], tokens: list[str]) -> str:
@@ -388,7 +454,7 @@ class FixtureSanitizer:
             "workoutId": str(2000 + number),
             "routeThumbnail": MEDIA_URL,
         }
-        self._replace_texts(activity, texts)
+        self._replace_texts(activity, texts, start)
         self._replace_numbers(activity, ACTIVITY_NUMBERS, step=number)
         self._replace_numbers(self._child(activity, "total"), ACTIVITY_TOTALS, step=number)
         self._replace_texts(self._child(activity, "routeDetails"), {"thumbnail": MEDIA_URL})
@@ -398,22 +464,27 @@ class FixtureSanitizer:
         self._replace_texts(owner, PROFILE_TEXTS)
         self._replace_numbers(owner, PROFILE_NUMBERS)
         fields = self._fields(owner)
-        if "birthDate" in fields and isinstance(self._document.at(fields["birthDate"][1]), list):
-            self._document.replace(owner, fields["birthDate"][0], ["D", BIRTH_DATE_MS])
+        if "birthDate" in fields:
+            slot, index = fields["birthDate"]
+            match self._document.at(index):
+                case ["D", *_]:
+                    self._document.replace(owner, slot, ["D", BIRTH_DATE_MS])
+                case str(value) if value:
+                    self._document.replace(owner, slot, BIRTH_DATE)
         for zone, numbers in ZONE_NUMBERS.items():
             self._replace_numbers(self._child(owner, zone), numbers)
 
     def _replace_totals(self, owner: int) -> None:
         """Replace yearly, monthly, and weekly totals."""
         for period, totals in PERIOD_TOTALS.items():
-            for _, total in self._document.slots(self._child(owner, period)):
+            for _, total in self._document.targets(self._child(owner, period)):
                 kind = self._document.at(self._child(total, "type"))
                 if isinstance(kind, str) and kind in totals:
                     self._replace_numbers(total, {"value": totals[kind]})
-        for _, kind_totals in self._document.slots(self._child(owner, "activityTypeStats")):
+        for _, kind_totals in self._document.targets(self._child(owner, "activityTypeStats")):
             self._replace_numbers(kind_totals, WEEKLY_TOTALS)
         if "activityTypeStats" in self._fields(owner):
-            for _, metric in self._document.slots(self._child(owner, "metrics")):
+            for _, metric in self._document.targets(self._child(owner, "metrics")):
                 self._replace_numbers(metric, {"value": 10})
 
     def _replace_history(self, owner: int) -> None:
@@ -421,13 +492,16 @@ class FixtureSanitizer:
         fields = self._fields(owner)
         if fields.keys() & {"userImpression", "teaser", "webActionUrl"}:
             self._replace_texts(owner, NOTIFICATION_TEXTS)
-            self._replace_texts(self._child(owner, "teaser"), NOTIFICATION_TEXTS)
+            for child in ("teaser", "notificationCenter"):
+                self._replace_texts(self._child(owner, child), NOTIFICATION_TEXTS)
         levels = {key: LEVEL_TIME for key in fields if re.fullmatch(r"level-\d+", key)}
         if "points" in fields:
             levels["completed"] = LEVEL_TIME
         self._replace_texts(owner, levels)
 
-    def _replace_texts(self, owner: int, texts: Mapping[str, str]) -> None:
+    def _replace_texts(
+        self, owner: int, texts: Mapping[str, str], moment: datetime = ACTIVITY_START
+    ) -> None:
         """Replace strings other than empty ones, and dates sent as typed values."""
         for key, (slot, index) in self._fields(owner).items():
             if key not in texts:
@@ -436,7 +510,7 @@ class FixtureSanitizer:
                 case str(value) if value:
                     self._document.replace(owner, slot, texts[key])
                 case ["D", *_]:
-                    self._document.replace(owner, slot, ["D", ACTIVITY_START_MS])
+                    self._document.replace(owner, slot, ["D", int(moment.timestamp() * 1000)])
 
     def _replace_numbers(self, owner: int, numbers: Mapping[str, float], step: int = 0) -> None:
         """Replace numbers other than zero, and keep them whole, fractional, or text."""
@@ -474,7 +548,7 @@ class FixtureSanitizer:
         """Return an object's key names mapped to their slot and value index."""
         fields: dict[str, tuple[Slot, int]] = {}
         if isinstance(self._document.at(owner), dict):
-            for slot, index in self._document.slots(owner):
+            for slot, index in self._document.targets(owner):
                 key = self._document.at(int(str(slot)[1:]))
                 if isinstance(key, str):
                     fields[key] = (slot, index)

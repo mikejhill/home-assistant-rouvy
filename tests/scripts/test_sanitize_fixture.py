@@ -256,6 +256,107 @@ class TestFixtureSanitizer:
         assert payload.find("countryIsoCode") == "NL"
         assert payload.find("countryCodeISO") == "ZZ"
 
+    def test_deferred_profile_number_is_replaced(self, sanitizer: ModuleType) -> None:
+        """A profile number that arrives on a later line is replaced there."""
+        payload = _sanitize(sanitizer, {"userProfile": {"weight": Deferred(81.3)}})
+
+        assert payload.find("weight") == 72.05
+
+    def test_alias_of_profile_number_is_replaced(self, sanitizer: ModuleType) -> None:
+        """A deferred alias does not keep the captured value."""
+        text = '[{"_1":2},"weight",["P",2]]\nP2:[["Z","4"],81.3]\n'
+
+        cleaned = sanitizer.FixtureSanitizer(text).sanitize()
+
+        assert Payload.parse(cleaned).find("weight") == 72.05
+        assert "81.3" not in cleaned
+
+    def test_shared_deferred_value_is_not_changed_elsewhere(self, sanitizer: ModuleType) -> None:
+        """Other users of a deferred value keep it."""
+        shared = Deferred(75)
+
+        payload = _sanitize(sanitizer, {"userProfile": {"weight": shared}, "boundary": shared})
+
+        assert payload.find("weight") == 72
+        assert payload.find("boundary") == 75
+
+    def test_replaced_deferred_value_does_not_stay(self, sanitizer: ModuleType) -> None:
+        """A deferred line that nothing refers to any more is left out."""
+        text = TurboStreamEncoder().encode({"userProfile": {"weight": Deferred(81.3)}})
+
+        assert "81.3" not in sanitizer.FixtureSanitizer(text).sanitize()
+
+    def test_secret_container_may_contain_itself(self, sanitizer: ModuleType) -> None:
+        """A container that leads back to itself is still redacted."""
+        text = '[{"_1":2},"ENV",{"_3":4,"_5":6},"self",["P",9],"key","secret-value"]\nP9:2\n'
+
+        assert "secret-value" not in sanitizer.FixtureSanitizer(text).sanitize()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '[{"_1":2},"birthDate","1931-05-06"]',
+            '[{"_1":2},"birthDate",["Z",3],"1931-05-06"]',
+            '[{"_1":2},"birthDate",["P",2]]\nP2:["1931-05-06"]\n',
+        ],
+        ids=["direct", "alias", "deferred"],
+    )
+    def test_birth_date_sent_as_text_is_replaced(self, sanitizer: ModuleType, text: str) -> None:
+        """A birth date sent as text is replaced, however it is referenced."""
+        cleaned = sanitizer.FixtureSanitizer(text).sanitize()
+
+        assert Payload.parse(cleaned).find("birthDate") == "1990-01-01"
+        assert "1931" not in cleaned
+
+    def test_deferred_activity_list_is_replaced(self, sanitizer: ModuleType) -> None:
+        """Activities in a deferred list are recognized without a start time."""
+        page: EncodedValue = {"activities": Deferred([{"id": "ride-77", "title": "My Ride"}])}
+
+        payload = _sanitize(sanitizer, page)
+
+        assert payload.find("activities") == [{"id": "activity-1", "title": "Route 1"}]
+
+    def test_notification_without_teaser_is_replaced(self, sanitizer: ModuleType) -> None:
+        """Notification content is replaced when the optional fields are missing."""
+        content: EncodedValue = {
+            "message": "Well done, someone",
+            "imageUrl": "https://images.test/1.jpg",
+        }
+        page: EncodedValue = {"items": [{"userImpression": None, "notificationCenter": content}]}
+
+        payload = _sanitize(sanitizer, page)
+
+        assert payload.find("notificationCenter") == {
+            "message": "Message",
+            "imageUrl": "https://example.invalid/media.jpg",
+        }
+
+    def test_references_written_as_text_are_followed(self, sanitizer: ModuleType) -> None:
+        """A reference written as text still leads to its value after compaction."""
+        text = '[{"_1":"2","_3":4},"name","Ada","weight",77]'
+
+        payload = Payload.parse(sanitizer.FixtureSanitizer(text).sanitize())
+
+        assert payload.find("name") == "Ada"
+        assert payload.find("weight") == 72
+
+    def test_typed_activity_dates_match_display_dates(self, sanitizer: ModuleType) -> None:
+        """Each activity gets its own date, also when it is sent as a typed value."""
+        start = datetime(2025, 3, 4, tzinfo=UTC)
+        ride: dict[str, EncodedValue] = {"startUTC": start, "startDateDisplay": "Mar 4, 2025"}
+        page: EncodedValue = {"activities": [{"id": "a", **ride}, {"id": "b", **ride}]}
+
+        payload = _sanitize(sanitizer, page)
+
+        activities = payload.find("activities")
+        assert isinstance(activities, list)
+        assert [
+            (a["startUTC"], a["startDateDisplay"]) for a in activities if isinstance(a, dict)
+        ] == [
+            (datetime(2026, 1, 31, 10, tzinfo=UTC), "Jan 31, 2026, 10:00 AM UTC"),
+            (datetime(2026, 1, 30, 10, tzinfo=UTC), "Jan 30, 2026, 10:00 AM UTC"),
+        ]
+
     def test_sanitize_can_be_repeated(self, sanitizer: ModuleType) -> None:
         """Calling sanitize again on one instance gives the same result."""
         subject = sanitizer.FixtureSanitizer(TurboStreamEncoder().encode({"data": PROFILE}))
