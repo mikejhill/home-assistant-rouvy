@@ -292,6 +292,22 @@ class TestFixtureSanitizer:
 
         assert "secret-value" not in sanitizer.FixtureSanitizer(text).sanitize()
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '[{"_1":2},"birthDate","1931-05-06"]',
+            '[{"_1":2},"birthDate",["Z",3],"1931-05-06"]',
+            '[{"_1":2},"birthDate",["P",2]]\nP2:["1931-05-06"]\n',
+        ],
+        ids=["direct", "alias", "deferred"],
+    )
+    def test_birth_date_sent_as_text_is_replaced(self, sanitizer: ModuleType, text: str) -> None:
+        """A birth date sent as text is replaced, however it is referenced."""
+        cleaned = sanitizer.FixtureSanitizer(text).sanitize()
+
+        assert Payload.parse(cleaned).find("birthDate") == "1990-01-01"
+        assert "1931" not in cleaned
+
     def test_deferred_activity_list_is_replaced(self, sanitizer: ModuleType) -> None:
         """Activities in a deferred list are recognized without a start time."""
         page: EncodedValue = {"activities": Deferred([{"id": "ride-77", "title": "My Ride"}])}

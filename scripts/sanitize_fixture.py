@@ -46,6 +46,7 @@ SENSITIVE_KEYS: Final = frozenset(
 SECRET_CONTAINER_KEYS: Final = frozenset({"ENV", "requestInfo", "notificationsPromise"})
 MEDIA_MARKERS: Final = ("firebasestorage", "token=", "activity_media", "/o/")
 MIN_TOKEN_LENGTH: Final = 6  # shorter values are too generic to scrub inside other strings
+BIRTH_DATE: Final = "1990-01-01"
 BIRTH_DATE_MS: Final = 631152000000  # 1990-01-01T00:00:00Z
 PLACEHOLDERS: Final = {
     "email": "rider@example.com",
@@ -180,7 +181,12 @@ class TurboDocument:
 
     def roots(self) -> list[tuple[int, int]]:
         """Return the number of each line and the index of the value it holds."""
-        return [(n, c if isinstance(c, int) else c[0]) for n, c in enumerate(self._chunks)]
+        return [(number, self.root(number)) for number in range(len(self._chunks))]
+
+    def root(self, line: int) -> int:
+        """Return the index of the value that a line holds."""
+        chunk = self._chunks[line]
+        return chunk if isinstance(chunk, int) else chunk[0]
 
     def replace_root(self, line: int, value: Flat) -> None:
         """Make a line hold a new value."""
@@ -227,7 +233,7 @@ class TurboDocument:
                 case ["P", *_] as promise if (line := self._line_of(promise)) is not None:
                     if self._prefixes[line].startswith("E"):
                         break
-                    index = dict(self.roots())[line]
+                    index = self.root(line)
                 case ["Z", int() as target, *_]:
                     index = target
                 case _:
@@ -309,8 +315,7 @@ class TurboDocument:
 
     def _reachable(self) -> tuple[set[int], set[int]]:
         """Return the indices and lines that the first line's root leads to."""
-        roots = dict(self.roots())
-        pending = [roots[0]]
+        pending = [self.root(0)]
         used: set[int] = set()
         live = {0}
         while pending:
@@ -325,7 +330,7 @@ class TurboDocument:
             line = self._line_of(value)
             if line is not None:
                 live.add(line)
-                pending.append(roots[line])
+                pending.append(self.root(line))
         return used, live
 
     def _renumber(self, value: Flat, position: dict[int, int]) -> Flat:
@@ -459,8 +464,13 @@ class FixtureSanitizer:
         self._replace_texts(owner, PROFILE_TEXTS)
         self._replace_numbers(owner, PROFILE_NUMBERS)
         fields = self._fields(owner)
-        if "birthDate" in fields and isinstance(self._document.at(fields["birthDate"][1]), list):
-            self._document.replace(owner, fields["birthDate"][0], ["D", BIRTH_DATE_MS])
+        if "birthDate" in fields:
+            slot, index = fields["birthDate"]
+            match self._document.at(index):
+                case ["D", *_]:
+                    self._document.replace(owner, slot, ["D", BIRTH_DATE_MS])
+                case str(value) if value:
+                    self._document.replace(owner, slot, BIRTH_DATE)
         for zone, numbers in ZONE_NUMBERS.items():
             self._replace_numbers(self._child(owner, zone), numbers)
 
