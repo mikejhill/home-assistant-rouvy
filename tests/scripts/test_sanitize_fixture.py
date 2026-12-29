@@ -13,7 +13,7 @@ import pytest
 
 from rouvy_api import Payload
 from tests.support.rouvy_payloads import FIXTURES_DIR
-from tests.support.turbo_encoder import EncodedValue, TurboStreamEncoder
+from tests.support.turbo_encoder import Deferred, EncodedValue, TurboStreamEncoder
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE: Final[dict[str, EncodedValue]] = {
@@ -203,6 +203,64 @@ class TestFixtureSanitizer:
         assert payload.find("firstName") == "redacted"
         assert payload.find("zones") == [55, 75]
         assert payload.find("training") == "WORKOUT"
+
+    def test_deferred_strings_are_replaced(self, sanitizer: ModuleType) -> None:
+        """A sensitive string that a promise resolves to is replaced as well."""
+        page: EncodedValue = {
+            "email": "private@example.org",
+            "copy": Deferred("private@example.org"),
+            "note": Deferred("Sent to private@example.org"),
+        }
+        text = TurboStreamEncoder().encode(page)
+
+        cleaned = sanitizer.FixtureSanitizer(text).sanitize()
+
+        assert "private" not in cleaned
+        assert Payload.parse(cleaned).find("note") == "Sent to rider@example.com"
+
+    def test_partial_activity_is_replaced(self, sanitizer: ModuleType) -> None:
+        """An activity without totals, or with a typed date, is still replaced."""
+        page: EncodedValue = {
+            "activities": [
+                {"id": "a-1", "title": "Hilly", "startUTC": datetime(1999, 1, 1, tzinfo=UTC)},
+                {"id": "a-2", "title": "Flat"},
+            ]
+        }
+
+        assert _sanitize(sanitizer, page).find("activities") == [
+            {
+                "id": "activity-1",
+                "title": "Route 1",
+                "startUTC": datetime(2026, 1, 31, 10, tzinfo=UTC),
+            },
+            {"id": "activity-2", "title": "Route 2"},
+        ]
+
+    def test_numbers_sent_as_text_are_replaced(self, sanitizer: ModuleType) -> None:
+        """A number sent as text is replaced and stays text."""
+        profile: EncodedValue = {"weight": "83.2", "ftp": "232", "height": "0"}
+
+        payload = _sanitize(sanitizer, {"userProfile": profile})
+
+        assert payload.find("userProfile") == {"weight": "72.05", "ftp": "210", "height": "0"}
+
+    def test_route_country_is_kept(self, sanitizer: ModuleType) -> None:
+        """A route in the rider's country keeps its country."""
+        page: EncodedValue = {
+            "userProfile": {"countryIsoCode": "ZZ"},
+            "route": {"countryCodeISO": "ZZ"},
+        }
+
+        payload = _sanitize(sanitizer, page)
+
+        assert payload.find("countryIsoCode") == "NL"
+        assert payload.find("countryCodeISO") == "ZZ"
+
+    def test_sanitize_can_be_repeated(self, sanitizer: ModuleType) -> None:
+        """Calling sanitize again on one instance gives the same result."""
+        subject = sanitizer.FixtureSanitizer(TurboStreamEncoder().encode({"data": PROFILE}))
+
+        assert subject.sanitize() == subject.sanitize()
 
     def test_captured_values_do_not_stay_in_the_text(self, sanitizer: ModuleType) -> None:
         """A replaced value is not left behind as an unused entry."""

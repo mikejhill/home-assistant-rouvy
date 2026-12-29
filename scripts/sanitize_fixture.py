@@ -10,6 +10,7 @@ Usage: uv run scripts/sanitize_fixture.py <captured.txt> <output.txt>
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 from datetime import UTC, datetime, timedelta
@@ -37,10 +38,6 @@ SENSITIVE_KEYS: Final = frozenset(
         "avatar",
         "team",
         "redirectUrl",
-        "ageGroup",
-        "gender",
-        "countryIsoCode",
-        "countryCode",
         "timezone",
         "userTimezone",
         "browserTimezone",
@@ -55,15 +52,18 @@ PLACEHOLDERS: Final = {
     "userName": "test-rider",
     "username": "test-rider",
     "currentUsername": "test-rider",
-    "ageGroup": "40-44",
-    "gender": "FEMALE",
-    "countryIsoCode": "NL",
-    "countryCode": "NL",
     "timezone": "Europe/Amsterdam",
     "userTimezone": "Europe/Amsterdam",
     "browserTimezone": "Europe/Amsterdam",
 }
 REDACTED: Final = "redacted"
+# Too common to replace wherever the same text appears, such as a route's country
+PROFILE_TEXTS: Final = {
+    "ageGroup": "40-44",
+    "gender": "FEMALE",
+    "countryIsoCode": "NL",
+    "countryCode": "NL",
+}
 MEDIA_URL: Final = "https://example.invalid/media.jpg"
 # Made-up values. Zero and empty values mean "not set", so they are kept.
 PROFILE_NUMBERS: Final = {
@@ -113,6 +113,8 @@ PERIOD_TOTALS: Final[dict[str, dict[str, float]]] = {
     },
 }
 ACTIVITY_START: Final = datetime(2026, 1, 31, 10, 0, tzinfo=UTC)
+ACTIVITY_START_MS: Final = int(ACTIVITY_START.timestamp() * 1000)
+ACTIVITY_LISTS: Final = ("activities", "outdoorActivities")
 LEVEL_TIME: Final = "2026-01-01 10:00:00"
 NOTIFICATION_TEXTS: Final = {
     "id": "notification",
@@ -141,6 +143,7 @@ class TurboDocument:
         self._chunks: list[list[int] | int] = []
         self.values: list[Flat] = []
         self._replaced: dict[tuple[int, Slot], Flat] = {}
+        self._replaced_roots: dict[int, Flat] = {}
         for number, line in enumerate(text.strip().splitlines()):
             prefix, body = line.split(":", 1) if number else ("", line)
             chunk = json.loads(body)
@@ -169,8 +172,19 @@ class TurboDocument:
         """Point one reference at a new value."""
         self._replaced[owner, slot] = value
 
+    def roots(self) -> list[tuple[int, int]]:
+        """Return the number of each line and the index of the value it holds."""
+        return [(n, c if isinstance(c, int) else c[0]) for n, c in enumerate(self._chunks)]
+
+    def replace_root(self, line: int, value: Flat) -> None:
+        """Make a line hold a new value."""
+        self._replaced_roots[line] = value
+
     def render(self) -> str:
-        """Return the body with replacements applied and unused values left out."""
+        """Return the body with replacements applied and unused values left out.
+
+        Call this once: it changes the document.
+        """
         additions = self._apply()
         used = self._reachable()
         order: list[int] = []
@@ -222,6 +236,10 @@ class TurboDocument:
                 additions.setdefault(number, []).append(len(self.values))
                 self.values.append(value)
             self._redirect(self.values[owner], slot, stored[identity])
+        for number, value in self._replaced_roots.items():
+            chunk = self._chunks[number]
+            self._chunks[number] = [len(self.values), *(chunk if isinstance(chunk, list) else [])]
+            self.values.append(value)
         return additions
 
     @staticmethod
@@ -238,7 +256,7 @@ class TurboDocument:
 
     def _reachable(self) -> set[int]:
         """Return the indices that a line's root leads to."""
-        pending = [chunk if isinstance(chunk, int) else chunk[0] for chunk in self._chunks]
+        pending = [index for _, index in self.roots()]
         used: set[int] = set()
         while pending:
             index = pending.pop()
@@ -272,14 +290,15 @@ class FixtureSanitizer:
     """Replace personal values in every line of a turbo-stream body."""
 
     def __init__(self, text: str) -> None:
+        self._text = text
         self._document = TurboDocument(text)
 
     def sanitize(self) -> str:
         """Return the sanitized body."""
+        self._document = TurboDocument(self._text)
         self._scrub_strings()
         objects = [i for i, v in enumerate(self._document.values) if isinstance(v, dict)]
-        activities = [i for i in objects if {"startUTC", "total"} <= self._fields(i).keys()]
-        for number, activity in enumerate(activities, start=1):
+        for number, activity in enumerate(self._activities(objects), start=1):
             self._replace_activity(activity, number)
         for owner in objects:
             self._replace_profile(owner)
@@ -288,6 +307,16 @@ class FixtureSanitizer:
         return self._document.render()
 
     # Internals
+
+    def _activities(self, objects: list[int]) -> list[int]:
+        """Return the objects that describe a recorded activity."""
+        listed = {
+            item
+            for owner in objects
+            for key in ACTIVITY_LISTS
+            for _, item in self._document.slots(self._child(owner, key))
+        }
+        return [i for i in objects if i in listed or "startUTC" in self._fields(i)]
 
     def _scrub_strings(self) -> None:
         """Replace sensitive strings wherever they are a value, never where they are a key."""
@@ -300,6 +329,12 @@ class FixtureSanitizer:
                 value = self._document.at(index)
                 if isinstance(value, str):
                     self._document.replace(owner, slot, self._scrub(value, replacements, tokens))
+        for line, index in self._document.roots():
+            value = self._document.at(index)
+            if isinstance(value, str):
+                scrubbed = self._scrub(value, replacements, tokens)
+                if scrubbed != value:
+                    self._document.replace_root(line, scrubbed)
 
     def _replacements(self) -> dict[str, str]:
         """Map each sensitive string to its placeholder."""
@@ -359,7 +394,8 @@ class FixtureSanitizer:
         self._replace_texts(self._child(activity, "routeDetails"), {"thumbnail": MEDIA_URL})
 
     def _replace_profile(self, owner: int) -> None:
-        """Replace body metrics, zone settings, and the birth date."""
+        """Replace body metrics, zone settings, demographics, and the birth date."""
+        self._replace_texts(owner, PROFILE_TEXTS)
         self._replace_numbers(owner, PROFILE_NUMBERS)
         fields = self._fields(owner)
         if "birthDate" in fields and isinstance(self._document.at(fields["birthDate"][1]), list):
@@ -392,24 +428,43 @@ class FixtureSanitizer:
         self._replace_texts(owner, levels)
 
     def _replace_texts(self, owner: int, texts: Mapping[str, str]) -> None:
-        """Replace strings other than empty ones."""
+        """Replace strings other than empty ones, and dates sent as typed values."""
         for key, (slot, index) in self._fields(owner).items():
-            value = self._document.at(index)
-            if key in texts and isinstance(value, str) and value != "":
-                self._document.replace(owner, slot, texts[key])
+            if key not in texts:
+                continue
+            match self._document.at(index):
+                case str(value) if value:
+                    self._document.replace(owner, slot, texts[key])
+                case ["D", *_]:
+                    self._document.replace(owner, slot, ["D", ACTIVITY_START_MS])
 
     def _replace_numbers(self, owner: int, numbers: Mapping[str, float], step: int = 0) -> None:
-        """Replace numbers other than zero, and keep them whole or fractional."""
+        """Replace numbers other than zero, and keep them whole, fractional, or text."""
         for key, (slot, index) in self._fields(owner).items():
             value = self._document.at(index)
             if key not in numbers or isinstance(value, bool):
                 continue
-            if isinstance(value, int | float) and value != 0:
-                varied = numbers[key] * (1 + step / 100)
-                whole = isinstance(value, int)
+            varied = numbers[key] * (1 + step / 100)
+            if isinstance(value, str) and self._is_number(value):
+                self._document.replace(owner, slot, str(self._like(varied, whole="." not in value)))
+            elif isinstance(value, int | float) and value != 0:
                 self._document.replace(
-                    owner, slot, round(varied) if whole else round(varied + 0.05, 2)
+                    owner, slot, self._like(varied, whole=isinstance(value, int))
                 )
+
+    @staticmethod
+    def _is_number(text: str) -> bool:
+        """Tell whether a string holds a finite number other than zero."""
+        try:
+            number = float(text)
+        except ValueError:
+            return False
+        return math.isfinite(number) and number != 0
+
+    @staticmethod
+    def _like(number: float, *, whole: bool) -> int | float:
+        """Round a made-up number to the form of the captured one."""
+        return round(number) if whole else round(number + 0.05, 2)
 
     def _child(self, owner: int, key: str) -> int:
         """Return the index of a field's value, or a sentinel when there is no such field."""
