@@ -26,14 +26,14 @@ class TestUpdateServices:
                 "update_weight",
                 {"weight": 80.5},
                 Endpoint.USER_SETTINGS_ACTION,
-                {"intent": "update-units", "weight": "80.5", "height": "178.0", "units": "METRIC"},
+                {"intent": "update-units", "weight": "80.5", "height": "175.0", "units": "METRIC"},
                 id="weight",
             ),
             pytest.param(
                 "update_height",
                 {"height": 181},
                 Endpoint.USER_SETTINGS_ACTION,
-                {"intent": "update-units", "weight": "85.0", "height": "181.0"},
+                {"intent": "update-units", "weight": "72.0", "height": "181.0"},
                 id="height",
             ),
             pytest.param(
@@ -82,14 +82,14 @@ class TestUpdateServices:
                 "update_zones",
                 {"zone_type": "heartRate", "zones": [60, 66, 76, 83, 90, 95]},
                 Endpoint.ZONES,
-                {"type": "heartRate", "zones": "[60,66,76,83,90,95]", "value": "190"},
+                {"type": "heartRate", "zones": "[60,66,76,83,90,95]", "value": "185"},
                 id="zones",
             ),
             pytest.param(
                 "update_max_heart_rate",
                 {"max_heart_rate": 186},
                 Endpoint.ZONES,
-                {"type": "heartRate", "oldValue": "190", "value": "186"},
+                {"type": "heartRate", "oldValue": "185", "value": "186"},
                 id="max-hr",
             ),
             pytest.param(

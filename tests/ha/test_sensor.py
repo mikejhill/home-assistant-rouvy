@@ -26,10 +26,10 @@ from tests.support.fake_rouvy import FakeRouvy
 from tests.support.rouvy_payloads import RouvyPayloads
 
 EXPECTED_STATES = {
-    "sensor.rouvy_weight": "85.0",
-    "sensor.rouvy_height": "178.0",
-    "sensor.rouvy_ftp": "165",
-    "sensor.rouvy_max_heart_rate": "190",
+    "sensor.rouvy_weight": "72.0",
+    "sensor.rouvy_height": "175.0",
+    "sensor.rouvy_ftp": "210",
+    "sensor.rouvy_max_heart_rate": "185",
     "sensor.rouvy_ftp_source": "estimated",
     "sensor.rouvy_units": "metric",
     "sensor.rouvy_name": "test-rider",
@@ -39,12 +39,12 @@ EXPECTED_STATES = {
     "sensor.rouvy_weekly_ride_time": "180.0",
     "sensor.rouvy_weekly_activities": "3",
     "sensor.rouvy_weekly_training_score": "165.0",
-    "sensor.rouvy_monthly_distance": "8.392651",
-    "sensor.rouvy_yearly_distance": "89.431219",
-    "sensor.rouvy_yearly_elevation": "722.29",
-    "sensor.rouvy_last_activity": "Faistos | Crete",
-    "sensor.rouvy_last_activity_distance": "7.908154",
-    "sensor.rouvy_last_activity_date": "2026-02-03T00:35:07+00:00",
+    "sensor.rouvy_monthly_distance": "15.00005",
+    "sensor.rouvy_yearly_distance": "60.00005",
+    "sensor.rouvy_yearly_elevation": "500.05",
+    "sensor.rouvy_last_activity": "Route 1",
+    "sensor.rouvy_last_activity_distance": "10.10005",
+    "sensor.rouvy_last_activity_date": "2026-01-31T10:00:00+00:00",
     "sensor.rouvy_active_challenges": "1",
     "sensor.rouvy_completed_challenges": "1",
     "sensor.rouvy_upcoming_events": "1",
@@ -53,7 +53,7 @@ EXPECTED_STATES = {
     "sensor.rouvy_favorite_routes": "2",
     "sensor.rouvy_online_riders_on_favorite_routes": "42",
     "sensor.rouvy_career_level": "5",
-    "sensor.rouvy_total_xp": "1067",
+    "sensor.rouvy_total_xp": "1100",
     "sensor.rouvy_achievements": "2",
     "sensor.rouvy_trophies": "4",
     "sensor.rouvy_friends": "0",
@@ -185,7 +185,7 @@ class TestSensorAvailability:
         assert next_event is not None
         assert next_event.state == STATE_UNAVAILABLE
         assert weight is not None
-        assert weight.state == "85.0"
+        assert weight.state == "72.0"
 
     async def test_no_joined_event_is_unknown(
         self,

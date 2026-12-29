@@ -25,8 +25,8 @@ payloads and to drive property tests.
 
 ## Fixtures
 
-`tests/fixtures/*.txt` are real Rouvy responses with personal data removed by
-`scripts/sanitize_fixture.py`. Never commit unsanitized captures; keep them in
+`tests/fixtures/*.txt` have the structure of Rouvy responses, with made-up
+profile and activity values written by `scripts/sanitize_fixture.py`. Never commit unsanitized captures; keep them in
 the git-ignored `docs/private-samples/`.
 
 ## Live tests

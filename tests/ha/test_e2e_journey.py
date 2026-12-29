@@ -41,7 +41,7 @@ class TestUserJourney:
         assert isinstance(runtime, RouvyRuntimeData)
         weight = hass.states.get("sensor.rouvy_weight")
         assert weight is not None
-        assert weight.state == "85.0"
+        assert weight.state == "72.0"
 
         # Change weight through an action
         await hass.services.async_call(DOMAIN, "update_weight", {"weight": 79.5}, blocking=True)

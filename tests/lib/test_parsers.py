@@ -42,12 +42,12 @@ class TestRealCaptures:
         assert profile.email == "rider@example.com"
         assert profile.username == "test-rider"
         assert profile.units == "METRIC"
-        assert profile.weight_kg == 85.0
-        assert profile.height_cm == 178.0
+        assert profile.weight_kg == 72.0
+        assert profile.height_cm == 175.0
         assert profile.ftp_source == "ESTIMATED"
-        assert profile.estimated_ftp_watts == 165
-        assert profile.effective_ftp_watts == 165
-        assert profile.max_heart_rate == 190
+        assert profile.estimated_ftp_watts == 210
+        assert profile.effective_ftp_watts == 210
+        assert profile.max_heart_rate == 185
         assert profile.birth_date == date(1990, 1, 1)
         assert profile.account_privacy == "PUBLIC"
 
@@ -57,8 +57,8 @@ class TestRealCaptures:
 
         assert zones.power_zones == (55, 75, 90, 105, 120, 150)
         assert zones.heart_rate_zones == (60, 65, 75, 82, 89, 94)
-        assert zones.max_heart_rate == 190
-        assert zones.estimated_ftp_watts == 165
+        assert zones.max_heart_rate == 185
+        assert zones.estimated_ftp_watts == 210
 
     def test_connected_apps(self, parser: RouvyParser, payloads: RouvyPayloads) -> None:
         """Connected apps include active and available providers."""
@@ -72,15 +72,13 @@ class TestRealCaptures:
         overview = parser.profile_overview(Pages.captured(payloads, Endpoint.PROFILE_OVERVIEW))
 
         assert len(overview.recent_activities) == 10
-        assert overview.recent_activities[0].title == "Faistos | Crete"
-        assert overview.recent_activities[0].started_at == datetime(
-            2026, 2, 3, 0, 35, 7, tzinfo=UTC
-        )
+        assert overview.recent_activities[0].title == "Route 1"
+        assert overview.recent_activities[0].started_at == datetime(2026, 1, 31, 10, 0, tzinfo=UTC)
         assert overview.year_totals is not None
-        assert overview.year_totals.distance_m == pytest.approx(89431.219)
+        assert overview.year_totals.distance_m == pytest.approx(60000.05)
         assert overview.month_totals is not None
         assert overview.career is not None
-        assert (overview.career.experience_points, overview.career.level) == (1067, 5)
+        assert (overview.career.experience_points, overview.career.level) == (1100, 5)
         assert overview.friends is not None
         assert (overview.friends.total, overview.friends.online) == (0, 0)
 

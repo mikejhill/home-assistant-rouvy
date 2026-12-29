@@ -15,7 +15,7 @@ update_height:
   fields:
     height:
       required: true
-      example: 178
+      example: 175
       selector:
         number:
           min: 100
@@ -38,7 +38,7 @@ update_settings:
   fields:
     settings:
       required: true
-      example: '{"weight": 80, "height": 178, "units": "METRIC"}'
+      example: '{"weight": 80, "height": 175, "units": "METRIC"}'
       selector:
         object:
 

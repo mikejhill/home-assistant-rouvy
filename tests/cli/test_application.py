@@ -64,8 +64,8 @@ class TestReadCommands:
             (["profile"], "weight_kg"),
             (["zones"], "power zones (%)   55, 75, 90, 105, 120, 150"),
             (["apps"], "Strava"),
-            (["overview"], "career level 5 (1067 XP)"),
-            (["activities"], "Faistos | Crete"),
+            (["overview"], "career level 5 (1100 XP)"),
+            (["activities"], "Route 1"),
             (["activity-stats", "--year", "2026", "--month", "10"], "3 rides"),
             (["challenges"], f"joined  October Climb  ({CHALLENGE_SLUG})"),
             (["routes"], "Flat Loop"),
@@ -86,8 +86,8 @@ class TestReadCommands:
         """Profile values show their units."""
         run = await CliRun.invoke("profile")
 
-        assert "85.0 kg" in run.stdout
-        assert "190 bpm" in run.stdout
+        assert "72.0 kg" in run.stdout
+        assert "185 bpm" in run.stdout
 
     async def test_favorite_routes_only(self) -> None:
         """Routes --favorites omits non-favorites."""
