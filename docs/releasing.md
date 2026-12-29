@@ -35,8 +35,16 @@ workflows without approval. A missing credential fails the Release run.
 
 ## Recovery
 
-If a tag run fails for a passing reason such as an outage, run it again on the
-same tag. It never creates a tag or a release:
+If a tag run fails for a passing reason such as an outage, re-run its failed jobs.
+That reuses the files it already built:
+
+```bash
+gh run rerun <run id> --failed
+```
+
+If those files have expired, run the workflow again on the same tag. It rebuilds
+them, never creates a tag or a release, and stops if a file differs from one
+that is already attached:
 
 ```bash
 gh workflow run release.yml --ref vX.Y.Z
