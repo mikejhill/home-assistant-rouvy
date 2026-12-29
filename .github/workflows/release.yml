@@ -1,143 +1,184 @@
 name: Release
-'on':
+# Release Please keeps one release PR open from Conventional Commits on main. Merging
+# it tags vX.Y.Z as the release App and creates a draft GitHub Release. The App's tag
+# push starts this workflow on the tag, which builds once from exactly the tagged
+# commit, runs every offline check, attests provenance, attaches the wheel, sdist, and
+# integration ZIP, and publishes the release. HACS then offers it as an update.
+#
+# Recovery only: `gh workflow run release.yml --ref vX.Y.Z` repeats build to publish for
+# an existing tag after a transient failure. It never creates a tag or a release.
+on:
+  # On main: run Release Please. On a release tag: build and publish that tag.
   push:
-    branches:
-    - main
+    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      retry:
-        description: Retry this exact main commit after a partial release
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
-  group: release
+  # Main runs share one queue; each tag gets its own.
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 jobs:
-  target:
-    if: github.ref == 'refs/heads/main' && github.actor == 'mikejhill' && github.triggering_actor == 'mikejhill'
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      publish: ${{ steps.target.outputs.publish }}
-    steps:
-    - &id001
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        fetch-depth: 0
-        ref: ${{ github.sha }}
-    - name: Read approved version
-      run: |
-        python3 - <<'PY'
-        import os,re,tomllib,subprocess
-        with open('pyproject.toml','rb') as f: version=tomllib.load(f)['project']['version']
-        assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version)
-        try:
-            previous=tomllib.loads(subprocess.check_output(['git','show',os.environ['GITHUB_SHA']+'^:pyproject.toml'],stderr=subprocess.DEVNULL).decode())['project']['version']
-        except (subprocess.CalledProcessError,KeyError,tomllib.TOMLDecodeError):
-            previous=version
-        with open(os.environ['GITHUB_OUTPUT'],'a') as f:
-            f.write('version='+version+'\n')
-            f.write('changed='+str(previous!=version).lower()+'\n')
-        PY
-      id: version
-    - name: Require an unpublished trusted-main version
-      run: |
-        if [ "$VERSION_CHANGED" != true ] && [ "$RETRY" != true ]; then
-          echo 'publish=false' >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        if git rev-parse --verify "refs/tags/v$VERSION^{commit}" >/dev/null 2>&1; then
-          if [ "$RETRY" != true ]; then
-            echo 'publish=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          actual=$(git rev-parse "refs/tags/v$VERSION^{commit}")
-          test "$actual" = "$GITHUB_SHA" || { echo 'Retry must use the original release commit; rerun its failed jobs instead.' >&2; exit 1; }
-        fi
-        echo 'publish=true' >> "$GITHUB_OUTPUT"
-      id: target
-      env:
-        VERSION: ${{ steps.version.outputs.version }}
-        VERSION_CHANGED: ${{ steps.version.outputs.changed }}
-        RETRY: ${{ inputs.retry || false }}
-  ci:
-    needs: target
-    if: needs.target.outputs.publish == 'true'
-    uses: ./.github/workflows/ci.yml
+  release-please:
+    name: Version and changelog
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main'
+    # Shared: App token from environment main (fail fast), Release Please, release
+    # PR kept current, auto-merge at the validated head. See the workflow's README.
+    uses: mikejhill/workflows/.github/workflows/release-please.yml@2eb5e5935544c5edb62bd22b323f20a9c6da3bbc # v1.0.0
     permissions:
       contents: read
       pull-requests: read
+    with:
+      app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+      auto-merge: ${{ vars.RELEASE_AUTO_MERGE == 'true' }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+  target:
+    name: Check the release tag
+    # The App's tag push, or a recovery dispatch on the tag: github.sha is the tag's commit.
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Release Please's release starts as a draft, which only write access can see.
+      # This job checks out and runs nothing from the repository.
+      contents: write
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Check the release tag
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::Not a release tag: $tag"; exit 1; }
+          # Catches mistakes; the tag rulesets are what keep tags to the App's.
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)
+          [ "$status" = ahead ] || [ "$status" = identical ] || {
+            echo "::error::tag $tag ($GITHUB_SHA) is not on main"; exit 1; }
+          # Publish only tags Release Please released; its release can trail the tag briefly.
+          for _ in $(seq 1 18); do
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName > /dev/null 2>&1 && break
+            sleep 10
+          done
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName > /dev/null || {
+            echo "::error::no GitHub release for $tag"; exit 1; }
+          { echo "tag=$tag"; echo "sha=$GITHUB_SHA"; } >> "$GITHUB_OUTPUT"
+
   build:
-    needs:
-    - target
-    - ci
+    name: Build and verify
+    needs: target
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    outputs:
-      artifact-id: ${{ steps.dist.outputs.artifact-id }}
+    permissions:
+      contents: read
     steps:
-    - *id001
-    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-    - name: Build approved release without write credentials
-      run: |
-        uv sync --locked
-        uv run poe check
-        uv build
-        (cd custom_components/rouvy && zip -r ../../dist/rouvy.zip . -x '*/__pycache__/*')
-        uv run scripts/release.py notes "$VERSION" > release-notes.md
-        git diff --exit-code
-      env:
-        VERSION: ${{ needs.target.outputs.version }}
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      id: dist
-      with:
-        name: trusted-release
-        path: |-
-          dist/*
-          release-notes.md
-        retention-days: 7
-        if-no-files-found: error
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Exactly the commit the tag points at.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Every version file matches the tag
+        env:
+          RELEASE_TAG: ${{ needs.target.outputs.tag }}
+        run: |
+          uv run --no-sync python - <<'PY'
+          import json, os, tomllib
+          from pathlib import Path
+          from rouvy_api import __version__
+          want = os.environ["RELEASE_TAG"].removeprefix("v")
+          have = {
+              "pyproject.toml": tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"],
+              "rouvy_api": __version__,
+              "manifest.json": json.loads(Path("custom_components/rouvy/manifest.json").read_text(encoding="utf-8"))["version"],
+          }
+          wrong = {name: version for name, version in have.items() if version != want}
+          if wrong:
+              raise SystemExit(f"Expected {want}, found {wrong}")
+          PY
+      - run: uv run poe check
+      - run: uv build
+      - name: Zip the integration
+        # Fixed times and order, so a recovery run builds the same bytes.
+        env:
+          TZ: UTC
+        run: |
+          stamp=$(git log -1 --format=%ct)
+          cd custom_components/rouvy
+          find . -name __pycache__ -prune -o -type f -print | LC_ALL=C sort > "$RUNNER_TEMP/files"
+          xargs -d '\n' touch -d "@$stamp" < "$RUNNER_TEMP/files"
+          zip -X -q "$GITHUB_WORKSPACE/dist/rouvy.zip" -@ < "$RUNNER_TEMP/files"
+      - name: Install the wheel in a clean environment and run it
+        run: uvx --from "$(ls dist/*.whl)" rouvy-api --help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+
   github-release:
-    if: github.ref == 'refs/heads/main' && github.actor == 'mikejhill' && github.triggering_actor == 'mikejhill'
-      && needs.build.result == 'success'
-    needs:
-    - target
-    - build
+    name: Attest, attach, and publish the release
+    needs: [target, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        artifact-ids: ${{ needs.build.outputs.artifact-id }}
-        path: release
-    - name: Publish same-run artifacts from trusted merge
-      run: |
-        # The approved immutable-v* ruleset must already prohibit tag updates/deletion.
-        ancestor=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .merge_base_commit.sha)
-        test "$ancestor" = "$GITHUB_SHA" || { echo 'Release commit is no longer on main.' >&2; exit 1; }
-        python3 - <<'PY'
-        import json,os,pathlib,re
-        assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',os.environ['TAG'])
-        assert re.fullmatch(r'[0-9a-f]{40}',os.environ['GITHUB_SHA'])
-        pathlib.Path('release-ref.json').write_text(json.dumps({'ref':'refs/tags/'+os.environ['TAG'],'sha':os.environ['GITHUB_SHA']}))
-        PY
-        # Ref creation is atomic: if another process created it first, accept only the same commit.
-        if ! gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" --input release-ref.json >/dev/null 2>tag-create-error.txt; then
-          actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
-          test "$actual" = "$GITHUB_SHA" || { echo 'Tag creation failed or a conflicting tag exists.' >&2; exit 1; }
-        fi
-        actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
-        test "$actual" = "$GITHUB_SHA" || { echo 'Tag does not match the trusted merge.' >&2; exit 1; }
-        if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-          :
-        else
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes-file release/release-notes.md
-        fi
-        gh release upload "$TAG" release/dist/* --repo "$GITHUB_REPOSITORY" --clobber
-      env:
-        GH_TOKEN: ${{ github.token }}
-        TAG: v${{ needs.target.outputs.version }}
+      - name: The release must exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.target.outputs.tag }}
+        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release-files/
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-files/*
+      - name: Attach files, keeping any already attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.target.outputs.tag }}
+        run: |
+          # The tag endpoint hides drafts; read the release by id for asset ids and states.
+          id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq '.assets')
+          for f in release-files/*; do
+            name=$(basename "$f")
+            # Remove an empty placeholder left by a failed upload, then upload again.
+            for asset in $(jq -r --arg n "$name" '.[] | select(.name == $n and .state != "uploaded") | .id' <<< "$assets"); do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset"
+            done
+            have=$(jq -r --arg n "$name" '.[] | select(.name == $n and .state == "uploaded") | .digest // empty' <<< "$assets")
+            want="sha256:$(sha256sum "$f" | cut -d' ' -f1)"
+            if [ -z "$have" ]; then
+              gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY"
+            elif [ "$have" != "$want" ]; then
+              echo "::error::$name differs from the attached asset; ship a new patch release"; exit 1
+            fi
+          done
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.target.outputs.tag }}
+        run: |
+          # An assignment of its own, so a failed lookup fails the step.
+          release=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,databaseId)
+          if [ "$(jq -r .isDraft <<< "$release")" = true ]; then
+            # make_latest=legacy: a late recovery of an older tag does not become Latest.
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$(jq -r .databaseId <<< "$release")" \
+              -F draft=false -f make_latest=legacy > /dev/null
+          fi

@@ -13,7 +13,7 @@
 | Performance | `tests/perf` | Benchmarks and hard budgets for decoding and parsing; concurrent fetching | Every PR |
 | Contract | `tests/contract` | Live, account-free canaries: firewall accepts our user agent, login errors still parse, anonymous reads still redirect | Daily |
 | Live | `tests/live` | Read-only smoke test with a real account | Weekly / manual |
-| Release script | `tests/scripts` | Version bumps and CHANGELOG promotion used by the release workflow | Every PR |
+| Release configuration | `tests/scripts` | Release Please updates every file that carries the version; the fixture sanitizer replaces personal values | Every PR |
 
 ## Fake portal
 

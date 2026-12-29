@@ -1,7 +1,6 @@
 name: CI
 
 on:
-  workflow_call:
   workflow_dispatch:
   push:
     branches: [main]
@@ -98,33 +97,6 @@ jobs:
           path: benchmark.json
           retention-days: 30
 
-  release-dry-run:
-    name: Release dry run
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uv sync --locked
-      - name: Prepare a throwaway release and re-run version-sensitive tests
-        run: |
-          # Right after a release [Unreleased] is legitimately empty; seed a note for the rehearsal
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("CHANGELOG.md")
-          text = path.read_text(encoding="utf-8")
-          head, _, rest = text.partition("## [Unreleased]")
-          if not rest.split("\n## ", 1)[0].strip():
-              path.write_text(head + "## [Unreleased]\n\n- Dry-run placeholder.\n" + rest, encoding="utf-8")
-          PY
-          uv run scripts/release.py prepare 99.0.0
-          uv run poe vendor
-          uv run pytest tests/scripts tests/ha/test_metadata.py --no-cov -q
-          uv run scripts/release.py notes 99.0.0
-
   hassfest:
     name: Home Assistant hassfest
     runs-on: ubuntu-latest
@@ -205,7 +177,7 @@ jobs:
 
   ci-pass:
     if: always()
-    needs: [commit-lint, quality, test, performance, release-dry-run, hassfest, hacs, audit, build, docs, markdown]
+    needs: [commit-lint, quality, test, performance, hassfest, hacs, audit, build, docs, markdown]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -217,7 +189,7 @@ jobs:
           python3 - <<'PY'
           import json, os
           jobs = json.loads(os.environ["NEEDS_JSON"])
-          required = ["quality", "test", "performance", "release-dry-run", "hassfest", "hacs", "audit", "build", "docs", "markdown"]
+          required = ["quality", "test", "performance", "hassfest", "hacs", "audit", "build", "docs", "markdown"]
           bad = [name for name in required if jobs.get(name, {}).get("result") != "success"]
           lint = jobs.get("commit-lint", {}).get("result")
           if lint != "success" and not (os.environ["EVENT_NAME"] != "pull_request" and lint == "skipped"):
