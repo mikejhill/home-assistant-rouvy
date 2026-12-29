@@ -262,6 +262,36 @@ class TestFixtureSanitizer:
 
         assert payload.find("weight") == 72.05
 
+    def test_alias_of_profile_number_is_replaced(self, sanitizer: ModuleType) -> None:
+        """A deferred alias does not keep the captured value."""
+        text = '[{"_1":2},"weight",["P",2]]\nP2:[["Z","4"],81.3]\n'
+
+        cleaned = sanitizer.FixtureSanitizer(text).sanitize()
+
+        assert Payload.parse(cleaned).find("weight") == 72.05
+        assert "81.3" not in cleaned
+
+    def test_shared_deferred_value_is_not_changed_elsewhere(self, sanitizer: ModuleType) -> None:
+        """Other users of a deferred value keep it."""
+        shared = Deferred(75)
+
+        payload = _sanitize(sanitizer, {"userProfile": {"weight": shared}, "boundary": shared})
+
+        assert payload.find("weight") == 72
+        assert payload.find("boundary") == 75
+
+    def test_replaced_deferred_value_does_not_stay(self, sanitizer: ModuleType) -> None:
+        """A deferred line that nothing refers to any more is left out."""
+        text = TurboStreamEncoder().encode({"userProfile": {"weight": Deferred(81.3)}})
+
+        assert "81.3" not in sanitizer.FixtureSanitizer(text).sanitize()
+
+    def test_secret_container_may_contain_itself(self, sanitizer: ModuleType) -> None:
+        """A container that leads back to itself is still redacted."""
+        text = '[{"_1":2},"ENV",{"_3":4,"_5":6},"self",["P",9],"key","secret-value"]\nP9:2\n'
+
+        assert "secret-value" not in sanitizer.FixtureSanitizer(text).sanitize()
+
     def test_deferred_activity_list_is_replaced(self, sanitizer: ModuleType) -> None:
         """Activities in a deferred list are recognized without a start time."""
         page: EncodedValue = {"activities": Deferred([{"id": "ride-77", "title": "My Ride"}])}

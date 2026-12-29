@@ -143,13 +143,13 @@ class TurboDocument:
         self.values: list[Flat] = []
         self._replaced: dict[tuple[int, Slot], Flat] = {}
         self._replaced_roots: dict[int, Flat] = {}
-        self._promises: dict[int, int] = {}
+        self._deferred: dict[int, int] = {}
         for number, line in enumerate(text.strip().splitlines()):
             prefix, body = line.split(":", 1) if number else ("", line)
             chunk = json.loads(body)
             self._prefixes.append(f"{prefix}:" if number else "")
-            if prefix.startswith("P"):
-                self._promises[int(prefix[1:])] = number
+            if number:
+                self._deferred[int(prefix[1:])] = number
             if isinstance(chunk, list):
                 start = len(self.values)
                 self.values.extend(self._normalized(value) for value in chunk)
@@ -171,16 +171,12 @@ class TurboDocument:
         return []
 
     def targets(self, owner: int) -> list[tuple[Slot, int]]:
-        """Return the slots of a container with deferred values resolved."""
-        return [(slot, self._follow(index)[1]) for slot, index in self.slots(owner)]
+        """Return the slots of a container with deferred values and aliases resolved."""
+        return [(slot, self._follow(index)) for slot, index in self.slots(owner)]
 
     def replace(self, owner: int, slot: Slot, value: Flat) -> None:
-        """Point one reference at a new value, on the line that holds it when deferred."""
-        line, _ = self._follow(dict(self.slots(owner))[slot])
-        if line is None:
-            self._replaced[owner, slot] = value
-        else:
-            self.replace_root(line, value)
+        """Point one reference at a new value, in place of a deferred value or alias."""
+        self._replaced[owner, slot] = value
 
     def roots(self) -> list[tuple[int, int]]:
         """Return the number of each line and the index of the value it holds."""
@@ -196,43 +192,55 @@ class TurboDocument:
         Call this once: it changes the document.
         """
         additions = self._apply()
-        used = self._reachable()
+        used, live = self._reachable()
         order: list[int] = []
-        lines: list[list[int] | int] = []
+        lines: dict[int, list[int] | int] = {}
         for number, chunk in enumerate(self._chunks):
             if isinstance(chunk, int):
-                lines.append(chunk)
+                if number in live:
+                    lines[number] = chunk
                 continue
             kept = [i for i in [*chunk, *additions.get(number, [])] if i in used]
             order.extend(kept)
-            lines.append(kept)
+            if kept:
+                lines[number] = kept
         position = {old: new for new, old in enumerate(order)}
-        rendered = [
-            position.get(line, line)
+        rendered = {
+            number: position.get(line, line)
             if isinstance(line, int)
             else [self._renumber(self.values[i], position) for i in line]
-            for line in lines
-        ]
+            for number, line in lines.items()
+        }
         return "".join(
-            f"{prefix}{json.dumps(body, separators=(',', ':'))}\n"
-            for prefix, body in zip(self._prefixes, rendered, strict=True)
+            f"{self._prefixes[number]}{json.dumps(body, separators=(',', ':'))}\n"
+            for number, body in rendered.items()
         )
 
     # Internals
 
-    def _follow(self, index: int) -> tuple[int | None, int]:
-        """Return the line and index of a deferred value, or no line for other values."""
-        line: int | None = None
+    def _follow(self, index: int) -> int:
+        """Return the index that a deferred value or an alias leads to."""
         seen: set[int] = set()
         while index not in seen:
             seen.add(index)
             match self.at(index):
-                case ["P", int() | str() as promise, *_] if int(promise) in self._promises:
-                    line = self._promises[int(promise)]
+                case ["P", *_] as promise if (line := self._line_of(promise)) is not None:
+                    if self._prefixes[line].startswith("E"):
+                        break
                     index = dict(self.roots())[line]
+                case ["Z", int() as target, *_]:
+                    index = target
                 case _:
                     break
-        return line, index
+        return index
+
+    def _line_of(self, value: Flat) -> int | None:
+        """Return the line that settles a promise, or None for other values."""
+        match value:
+            case ["P", int() | str() as promise, *_]:
+                return self._deferred.get(int(promise))
+            case _:
+                return None
 
     @classmethod
     def _normalized(cls, value: Flat) -> Flat:
@@ -269,7 +277,7 @@ class TurboDocument:
         stored: dict[tuple[int, str], int] = {}
         for (owner, slot), value in self._replaced.items():
             current = dict(self.slots(owner))[slot]
-            if json.dumps(self.at(current)) == json.dumps(value):
+            if json.dumps(self.at(self._follow(current))) == json.dumps(value):
                 continue
             number = chunk_of[owner]
             identity = (number, json.dumps(value))
@@ -299,10 +307,12 @@ class TurboDocument:
                 msg = f"Slot {slot!r} does not fit its container"
                 raise TypeError(msg)
 
-    def _reachable(self) -> set[int]:
-        """Return the indices that a line's root leads to."""
-        pending = [index for _, index in self.roots()]
+    def _reachable(self) -> tuple[set[int], set[int]]:
+        """Return the indices and lines that the first line's root leads to."""
+        roots = dict(self.roots())
+        pending = [roots[0]]
         used: set[int] = set()
+        live = {0}
         while pending:
             index = pending.pop()
             if index in used or not 0 <= index < len(self.values):
@@ -312,7 +322,11 @@ class TurboDocument:
             value = self.values[index]
             if isinstance(value, dict):
                 pending.extend(int(key[1:]) for key in value)
-        return used
+            line = self._line_of(value)
+            if line is not None:
+                live.add(line)
+                pending.append(roots[line])
+        return used, live
 
     def _renumber(self, value: Flat, position: dict[int, int]) -> Flat:
         """Return a value whose references follow the new order."""
@@ -370,7 +384,7 @@ class FixtureSanitizer:
             v for v in sorted(replacements, key=len, reverse=True) if len(v) >= MIN_TOKEN_LENGTH
         ]
         for owner in range(len(self._document.values)):
-            for slot, index in self._document.targets(owner):
+            for slot, index in self._document.slots(owner):
                 value = self._document.at(index)
                 if isinstance(value, str):
                     self._document.replace(owner, slot, self._scrub(value, replacements, tokens))
@@ -384,12 +398,13 @@ class FixtureSanitizer:
     def _replacements(self) -> dict[str, str]:
         """Map each sensitive string to its placeholder."""
         found: dict[str, str] = {}
+        visited: set[int] = set()
         for owner in range(len(self._document.values)):
             for key, (_, index) in self._fields(owner).items():
                 if key in SENSITIVE_KEYS:
                     self._mark(index, found, PLACEHOLDERS.get(key, REDACTED))
                 elif key in SECRET_CONTAINER_KEYS:
-                    self._mark_container(index, found)
+                    self._mark_container(index, found, visited)
         return found
 
     def _mark(self, index: int, found: dict[str, str], placeholder: str = REDACTED) -> None:
@@ -402,12 +417,13 @@ class FixtureSanitizer:
         else:
             found[value] = placeholder
 
-    def _mark_container(self, index: int, found: dict[str, str]) -> None:
-        """Record every string inside a secret container."""
-        if isinstance(self._document.at(index), dict):
+    def _mark_container(self, index: int, found: dict[str, str], visited: set[int]) -> None:
+        """Record every string inside a secret container, which may contain itself."""
+        if isinstance(self._document.at(index), dict) and index not in visited:
+            visited.add(index)
             for _, item in self._document.targets(index):
                 self._mark(item, found)
-                self._mark_container(item, found)
+                self._mark_container(item, found, visited)
 
     @staticmethod
     def _scrub(value: str, replacements: dict[str, str], tokens: list[str]) -> str:
