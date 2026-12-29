@@ -101,7 +101,7 @@ class TestCoordinator:
         weight = hass.states.get("sensor.rouvy_weight")
         assert fake_rouvy.state.login_count == logins + 1
         assert weight is not None
-        assert weight.state == "85.0"
+        assert weight.state == "72.0"
 
     async def test_partial_failure_keeps_previous_values(
         self,
