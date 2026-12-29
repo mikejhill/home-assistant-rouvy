@@ -12,7 +12,7 @@ from custom_components.rouvy.diagnostics import (
     SnapshotExporter,
     async_get_config_entry_diagnostics,
 )
-from custom_components.rouvy.rouvy_api import JsonValue
+from custom_components.rouvy.models import JsonValue
 from tests.support.fake_rouvy import VALID_EMAIL, VALID_PASSWORD
 
 

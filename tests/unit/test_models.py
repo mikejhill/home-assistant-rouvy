@@ -6,16 +6,19 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from rouvy_api import (
+from custom_components.rouvy.models import (
+    Activity,
+    CareerProgress,
     Challenge,
     ConnectedApp,
+    JsonExportable,
     ProfileOverview,
     TrainingZones,
+    UnitSystem,
     UserProfile,
     WeeklyActivityStats,
     ZoneType,
 )
-from rouvy_api.models import Activity, CareerProgress, JsonExportable, UnitSystem
 
 
 class TestUserProfile:

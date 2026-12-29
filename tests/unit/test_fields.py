@@ -1,4 +1,4 @@
-"""Tests for Payload navigation and Fields accessors."""
+"""Tests for the Fields accessors."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from rouvy_api import Fields, Payload, TaggedValue, TurboValue
+from custom_components.rouvy.fields import Fields
 
 
 class TestFields:
@@ -17,7 +17,7 @@ class TestFields:
         ("value", "expected"),
         [("x", "x"), ("", None), (3, None), (None, None)],
     )
-    def test_text(self, value: TurboValue, expected: str | None) -> None:
+    def test_text(self, value: object, expected: str | None) -> None:
         """text() returns only non-empty strings."""
         assert Fields({"k": value}).text("k") == expected
 
@@ -38,7 +38,7 @@ class TestFields:
             ([1], None),
         ],
     )
-    def test_number(self, value: TurboValue, expected: float | None) -> None:
+    def test_number(self, value: object, expected: float | None) -> None:
         """number() accepts finite numbers and numeric strings, not booleans."""
         assert Fields({"k": value}).number("k") == expected
 
@@ -98,7 +98,7 @@ class TestFields:
             (5, None),
         ],
     )
-    def test_timestamp(self, value: TurboValue, expected: datetime | None) -> None:
+    def test_timestamp(self, value: object, expected: datetime | None) -> None:
         """timestamp() accepts decoded dates and ISO strings, assuming UTC when naive."""
         assert Fields({"k": value}).timestamp("k") == expected
 
@@ -112,7 +112,7 @@ class TestFields:
             (None, None),
         ],
     )
-    def test_day(self, value: TurboValue, expected: date | None) -> None:
+    def test_day(self, value: object, expected: date | None) -> None:
         """day() accepts plain dates, timestamps, and decoded dates."""
         assert Fields({"k": value}).day("k") == expected
 
@@ -120,76 +120,3 @@ class TestFields:
         """wrap() only wraps dicts."""
         assert Fields.wrap({"a": 1}) is not None
         assert Fields.wrap([1]) is None
-
-
-class TestPayload:
-    """Breadth-first lookup and redirect detection."""
-
-    def test_find_prefers_shallowest(self) -> None:
-        """find() returns the shallowest match."""
-        payload = Payload({"deep": {"deeper": {"email": "deep"}}, "email": "top"})
-
-        assert payload.find("email") == "top"
-        assert payload.find("missing") is None
-
-    def test_find_fields_and_records(self) -> None:
-        """Typed finders skip values of the wrong type."""
-        payload = Payload(
-            {"a": {"items": "not a list"}, "b": {"items": [{"x": 1}, 2]}, "c": {"obj": {"y": 2}}}
-        )
-
-        records = payload.find_records("items")
-        fields = payload.find_fields("obj")
-        assert records is not None
-        assert [r.raw for r in records] == [{"x": 1}]
-        assert fields is not None
-        assert fields.raw == {"y": 2}
-        assert payload.find_records("missing") is None
-        assert payload.find_fields("missing") is None
-
-    def test_objects_with(self) -> None:
-        """objects_with() yields every object holding the key."""
-        payload = Payload([{"k": 1}, {"nested": {"k": 2}}, {"other": 3}])
-
-        assert [f.raw["k"] for f in payload.objects_with("k")] == [1, 2]
-
-    def test_walk_handles_cycles(self) -> None:
-        """Cyclic payloads are walked once."""
-        node: dict[str, TurboValue] = {"name": "x"}
-        node["self"] = node
-
-        assert Payload(node).find("missing") is None
-
-    def test_tagged_redirect(self) -> None:
-        """SingleFetchRedirect payloads expose their target."""
-        payload = Payload(
-            TaggedValue("SingleFetchRedirect", ({"redirect": "/feed", "status": 302},))
-        )
-
-        assert payload.redirect_location == "/feed"
-
-    def test_plain_redirect(self) -> None:
-        """Action redirects are plain objects with redirect and status."""
-        assert (
-            Payload({"redirect": "/check-inbox", "status": 302}).redirect_location == "/check-inbox"
-        )
-
-    @pytest.mark.parametrize(
-        "root",
-        [{"data": 1}, {"redirect": "/x"}, TaggedValue("Other", ()), "text", None],
-    )
-    def test_not_a_redirect(self, root: TurboValue) -> None:
-        """Other shapes are not redirects."""
-        assert Payload(root).redirect_location is None
-
-    def test_action_data(self) -> None:
-        """action_data returns the root data object."""
-        data = Payload({"data": {"status": "error"}}).action_data
-
-        assert data is not None
-        assert data.text("status") == "error"
-        assert Payload([1]).action_data is None
-
-    def test_parse(self) -> None:
-        """parse() decodes turbo-stream text."""
-        assert Payload.parse('[{"_1":2},"a","b"]').root == {"a": "b"}

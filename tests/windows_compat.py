@@ -13,6 +13,7 @@ this plugin does nothing.
 
 from __future__ import annotations
 
+import importlib
 import sys
 from types import ModuleType
 
@@ -36,6 +37,12 @@ class WindowsCompat:
             sys.modules["resource"] = resource
 
     @classmethod
+    def load_windows_trust_store(cls) -> None:
+        """Import truststore before the harness reports Linux, so live tests can verify TLS."""
+        if cls.ENABLED:
+            importlib.import_module("truststore")
+
+    @classmethod
     def relax_socket_blocking(cls) -> None:
         """Keep socket creation enabled; connections stay limited to allowed hosts."""
         if not cls.ENABLED:
@@ -51,4 +58,5 @@ class WindowsCompat:
 
 
 WindowsCompat.install_module_stubs()
+WindowsCompat.load_windows_trust_store()
 WindowsCompat.relax_socket_blocking()

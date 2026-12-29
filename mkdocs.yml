@@ -1,7 +1,6 @@
 site_name: Home Assistant Rouvy
 site_description: >-
-  Home Assistant integration, async Python library, and CLI for the Rouvy indoor
-  cycling platform.
+  Home Assistant integration for the Rouvy indoor cycling platform.
 site_url: https://mikejhill.github.io/home-assistant-rouvy/
 repo_url: https://github.com/mikejhill/home-assistant-rouvy
 repo_name: mikejhill/home-assistant-rouvy
@@ -56,6 +55,7 @@ nav:
   - Testing: testing.md
   - Releasing: releasing.md
   - Decisions:
-      - Vendored library: adr/0001-vendored-library.md
+      - Vendored library (superseded): adr/0001-vendored-library.md
       - Login and sessions: adr/0002-login-and-session-handling.md
+      - Published coda: adr/0003-published-coda.md
   - Changelog: changelog.md

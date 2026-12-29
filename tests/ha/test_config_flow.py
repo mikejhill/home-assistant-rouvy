@@ -11,7 +11,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.rouvy.const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
-from custom_components.rouvy.rouvy_api import (
+from custom_components.rouvy.exceptions import (
     RouvyAccountDisabledError,
     RouvyBlockedError,
     RouvyConnectionError,
@@ -23,7 +23,7 @@ from custom_components.rouvy.rouvy_api import (
 )
 from tests.support.fake_rouvy import VALID_EMAIL, VALID_PASSWORD, FakeRouvy
 
-VALIDATE = "custom_components.rouvy.rouvy_api.RouvyClient.validate_credentials"
+VALIDATE = "custom_components.rouvy.client.RouvyClient.validate_credentials"
 
 
 class TestUserStep:
@@ -54,7 +54,7 @@ class TestUserStep:
         assert result["data"] == {CONF_EMAIL: VALID_EMAIL, CONF_PASSWORD: VALID_PASSWORD}
         assert result["result"].unique_id == VALID_EMAIL
         assert result["result"].state is ConfigEntryState.LOADED
-        assert fake_rouvy.state.requests[0].user_agent.startswith("home-assistant-rouvy/")
+        assert fake_rouvy.state.requests[0].user_agent.startswith("codapact-rouvy/")
 
     async def test_wrong_password_shows_invalid_auth_and_keeps_email(
         self, hass: HomeAssistant

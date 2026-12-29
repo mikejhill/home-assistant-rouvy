@@ -12,7 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.rouvy.coordinator import RouvySnapshot
-from custom_components.rouvy.rouvy_api import (
+from custom_components.rouvy.models import (
     Activity,
     ProfileOverview,
     TrainingZones,
@@ -21,9 +21,8 @@ from custom_components.rouvy.rouvy_api import (
     ZoneType,
 )
 from custom_components.rouvy.sensor import SENSOR_SECTIONS, SENSORS, SnapshotView
-from rouvy_api.config import Endpoint
 from tests.support.fake_rouvy import FakeRouvy
-from tests.support.rouvy_payloads import RouvyPayloads
+from tests.support.rouvy_payloads import Endpoint, RouvyPayloads
 
 EXPECTED_STATES = {
     "sensor.rouvy_weight": "85.0",
@@ -55,9 +54,9 @@ EXPECTED_STATES = {
     "sensor.rouvy_career_level": "5",
     "sensor.rouvy_total_xp": "1067",
     "sensor.rouvy_achievements": "2",
-    "sensor.rouvy_trophies": "4",
-    "sensor.rouvy_friends": "0",
-    "sensor.rouvy_online_friends": "0",
+    "sensor.rouvy_trophies": "26",
+    "sensor.rouvy_friends": "3",
+    "sensor.rouvy_online_friends": "1",
     "sensor.rouvy_power_zones": "55, 75, 90, 105, 120, 150",
     "sensor.rouvy_heart_rate_zones": "60, 65, 75, 82, 89, 94",
     "sensor.rouvy_connected_apps": "17",

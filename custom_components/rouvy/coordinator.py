@@ -15,19 +15,21 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from custom_components.rouvy.api import RouvyConnection
+from custom_components.rouvy.client import RouvyClient
 from custom_components.rouvy.const import DOMAIN, LOGGER, MAX_CONCURRENT_REQUESTS, UPDATE_INTERVAL
-from custom_components.rouvy.rouvy_api import (
+from custom_components.rouvy.exceptions import (
+    RouvyAccountDisabledError,
+    RouvyError,
+    RouvyInvalidCredentialsError,
+)
+from custom_components.rouvy.models import (
     AchievementsSummary,
     Challenge,
     ConnectedApp,
     Event,
+    FriendsSummary,
     ProfileOverview,
     Route,
-    RouvyAccountDisabledError,
-    RouvyClient,
-    RouvyError,
-    RouvyInvalidCredentialsError,
     TrainingZones,
     TrophiesSummary,
     UserProfile,
@@ -50,6 +52,7 @@ class RouvySnapshot:
     events: tuple[Event, ...] | None = None
     achievements: AchievementsSummary | None = None
     trophies: TrophiesSummary | None = None
+    friends: FriendsSummary | None = None
 
     def current_week(self, today: date) -> WeeklyActivityStats | None:
         """Return the weekly stats that contain ``today``."""
@@ -71,7 +74,6 @@ class RouvyRuntimeData:
     """Objects owned by a loaded config entry."""
 
     coordinator: RouvyDataUpdateCoordinator
-    connection: RouvyConnection
 
 
 type RouvyConfigEntry = ConfigEntry[RouvyRuntimeData]
@@ -80,6 +82,7 @@ type SectionValue = (
     | ProfileOverview
     | AchievementsSummary
     | TrophiesSummary
+    | FriendsSummary
     | tuple[ConnectedApp, ...]
     | tuple[WeeklyActivityStats, ...]
     | tuple[Challenge, ...]
@@ -123,6 +126,7 @@ class RouvyDataUpdateCoordinator(DataUpdateCoordinator[RouvySnapshot]):
             "events": self._tupled(self._client.get_events),
             "achievements": self._client.get_achievements,
             "trophies": self._client.get_trophies,
+            "friends": self._client.get_friends,
         }
         values = await asyncio.gather(*(self._section(n, f) for n, f in loaders.items()))
         sections = dict(zip(loaders, values, strict=True))

@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.rouvy.const import CONF_EMAIL, CONF_PASSWORD
 from custom_components.rouvy.coordinator import RouvyConfigEntry, RouvySnapshot
-from custom_components.rouvy.rouvy_api import JsonValue
+from custom_components.rouvy.models import JsonValue
 
 REDACTED: Final = "**REDACTED**"
 TO_REDACT: Final = {
@@ -38,6 +38,7 @@ class SnapshotExporter:
             "overview": snapshot.overview.as_json() if snapshot.overview else None,
             "achievements": snapshot.achievements.as_json() if snapshot.achievements else None,
             "trophies": snapshot.trophies.as_json() if snapshot.trophies else None,
+            "friends": snapshot.friends.as_json() if snapshot.friends else None,
         }
         for name in ("connected_apps", "weekly_stats", "challenges", "favorite_routes", "events"):
             items = getattr(snapshot, name)

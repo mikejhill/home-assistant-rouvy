@@ -1,7 +1,7 @@
-"""Convert decoded Rouvy payloads into typed models.
+"""Convert the coda's answers into typed models.
 
-Parsers locate data by key name (breadth-first) rather than by Remix route id, so
-they keep working when Rouvy renames or nests routes.
+Answers keep the names Rouvy uses. A value that is missing or has an unexpected type
+becomes None or empty, so one renamed field never breaks the rest.
 """
 
 from __future__ import annotations
@@ -10,8 +10,9 @@ import dataclasses
 from datetime import date, timedelta
 from typing import Final
 
-from rouvy_api.exceptions import RouvyResponseError
-from rouvy_api.models import (
+from custom_components.rouvy.exceptions import RouvyResponseError
+from custom_components.rouvy.fields import Fields
+from custom_components.rouvy.models import (
     AchievementsSummary,
     Activity,
     ActivityTypeTotals,
@@ -29,7 +30,6 @@ from rouvy_api.models import (
     UserProfile,
     WeeklyActivityStats,
 )
-from rouvy_api.payload import Fields, Payload
 
 _JOINED_EVENTS_KEY: Final = "joinedEventsPromise"
 # Joined events first, so their registration state wins when an event is listed twice
@@ -37,32 +37,27 @@ _EVENT_LIST_KEYS: Final = (
     _JOINED_EVENTS_KEY,
     "upcomingEventsPromise",
     "featuredEvents",
-    "events",
-    "upcomingEvents",
 )
 _DAYS_PER_WEEK: Final = 7
-_ROUTE_LIST_KEYS: Final = ("routes", "routeOverviews")
-_FRIEND_LIST_KEYS: Final = ("friends", "friendList", "friendsList")
-_ONLINE_MARKERS: Final = frozenset({"online", "active", "riding"})
 
 
 class RouvyParser:
-    """Stateless conversions from Payload to models."""
+    """Stateless conversions from answers to models."""
 
-    def user_profile(self, payload: Payload) -> UserProfile:
-        """Parse ``user-settings.data``.
+    def user_profile(self, page: Fields) -> UserProfile:
+        """Parse the account settings.
 
         Raises:
-            RouvyResponseError: If the payload contains no user profile.
+            RouvyResponseError: If there is no user profile.
         """
-        profile = payload.find_fields("userProfile")
+        profile = page.mapping("userProfile")
         if profile is None:
             msg = "Response did not contain a userProfile object"
             raise RouvyResponseError(msg)
-        email = payload.find("email")
+        email = page.text("email")
         return UserProfile(
             user_id=profile.text("firebaseUid") or profile.text("userId"),
-            email=email if isinstance(email, str) and "@" in email else None,
+            email=email if email is not None and "@" in email else None,
             username=profile.text("userName"),
             first_name=profile.text("firstName"),
             last_name=profile.text("lastName"),
@@ -81,13 +76,11 @@ class RouvyParser:
             max_heart_rate=profile.integer("maxHeartRate"),
         )
 
-    def training_zones(self, payload: Payload) -> TrainingZones:
-        """Parse ``user-settings/zones.data``."""
-        config = payload.find_fields("config")
+    def training_zones(self, page: Fields) -> TrainingZones:
+        """Parse the training zones."""
+        config = page.mapping("config")
         power = config.mapping("power") if config else None
         heart = config.mapping("heartRate") if config else None
-        if power is None and heart is None:
-            return self._zones_from_profile(payload)
         return TrainingZones(
             ftp_watts=power.integer("value") if power else None,
             estimated_ftp_watts=power.integer("estimateValue") if power else None,
@@ -98,11 +91,11 @@ class RouvyParser:
             heart_rate_zone_defaults=self._zone_values(heart, "defaultZones"),
         )
 
-    def connected_apps(self, payload: Payload) -> list[ConnectedApp]:
-        """Parse ``user-settings/connected-apps.data``."""
+    def connected_apps(self, page: Fields) -> list[ConnectedApp]:
+        """Parse the connected apps."""
         apps: list[ConnectedApp] = []
         for key in ("activeProviders", "availableProviders"):
-            for item in payload.find_records(key) or []:
+            for item in page.records(key):
                 provider_id = item.text("providerId")
                 if provider_id is None:
                     continue
@@ -118,32 +111,23 @@ class RouvyParser:
                 )
         return apps
 
-    def profile_overview(self, payload: Payload) -> ProfileOverview:
-        """Parse ``profile/overview.data`` (activities, totals, career, friends)."""
+    def profile_overview(self, page: Fields) -> ProfileOverview:
+        """Parse the profile overview: activities, totals, and career."""
         activities = [
             self._activity(item)
-            for item in payload.find_records("activities") or []
+            for item in page.records("activities")
             if item.text("id") is not None
         ]
-        statistics = payload.find_fields("statisticsPromise")
+        statistics = page.mapping("statisticsPromise")
         return ProfileOverview(
             recent_activities=tuple(activities),
             year_totals=self._period_totals(statistics, "yearly"),
             month_totals=self._period_totals(statistics, "monthly"),
-            career=self._career(payload),
-            friends=self._friends(payload),
+            career=self._career(page),
         )
 
-    def activities(self, payload: Payload) -> list[Activity]:
-        """Parse an activity list such as ``resources/activities-pagination.data``."""
-        return [
-            self._activity(item)
-            for item in payload.find_records("activities") or []
-            if item.text("id") is not None
-        ]
-
-    def weekly_activity_stats(self, payload: Payload) -> list[WeeklyActivityStats]:
-        """Parse ``resources/activity-stats.data``, ordered by week start."""
+    def weekly_activity_stats(self, page: Fields) -> list[WeeklyActivityStats]:
+        """Parse a month of weekly statistics, ordered by week start."""
         weeks = [
             WeeklyActivityStats(
                 week_start=week.day("weekStart"),
@@ -153,12 +137,13 @@ class RouvyParser:
                 event=self._type_totals(week, "event"),
                 outdoor=self._type_totals(week, "outdoor"),
             )
-            for week in payload.objects_with("activityTypeStats")
+            for week in (Fields.wrap(value) for value in page.raw.values())
+            if week is not None and week.has("activityTypeStats")
         ]
         return sorted(weeks, key=lambda w: (w.week_start is None, w.week_start))
 
-    def challenges(self, payload: Payload) -> list[Challenge]:
-        """Parse ``challenges/status/available.data``."""
+    def challenges(self, page: Fields) -> list[Challenge]:
+        """Parse a list of challenges."""
         return [
             Challenge(
                 challenge_id=item.text("id") or item.text("slug") or "",
@@ -175,32 +160,28 @@ class RouvyParser:
                 starts_at=item.timestamp("startDateTime"),
                 ends_at=item.timestamp("endDateTime"),
             )
-            for item in payload.find_records("challenges") or []
+            for item in page.records("challenges")
         ]
 
-    def routes(self, payload: Payload) -> list[Route]:
-        """Parse the first route list on a page such as ``routes.data``."""
-        return [self._route(item) for item in self._first_list(payload, _ROUTE_LIST_KEYS)]
-
-    def favorite_routes(self, payload: Payload) -> list[Route]:
-        """Parse ``routes/collection/favourite.data``; every route there is a favorite."""
-        collection = payload.find_fields("routeCollection")
+    def favorite_routes(self, page: Fields) -> list[Route]:
+        """Parse the favourites collection; every route there is a favorite."""
+        collection = page.mapping("routeCollection")
         items = collection.records("routes") if collection else []
         return [dataclasses.replace(self._route(item), favorite=True) for item in items]
 
-    def events(self, payload: Payload) -> list[Event]:
-        """Parse ``events.data``: joined, upcoming, and featured events, de-duplicated."""
+    def events(self, page: Fields) -> list[Event]:
+        """Parse the events page: joined, upcoming, and featured events, de-duplicated."""
         events: dict[str, Event] = {}
         for key in _EVENT_LIST_KEYS:
-            for item in payload.find_records(key) or []:
+            for item in page.records(key):
                 event = self._event(item, joined_list=key == _JOINED_EVENTS_KEY)
                 if event.event_id and event.event_id not in events:
                     events[event.event_id] = event
         return sorted(events.values(), key=lambda e: (e.starts_at is None, e.starts_at))
 
-    def achievements(self, payload: Payload) -> AchievementsSummary:
-        """Parse ``profile/achievements.data``."""
-        categories = payload.find_fields("achievements")
+    def achievements(self, page: Fields) -> AchievementsSummary:
+        """Parse the achievements page."""
+        categories = page.mapping("achievements")
         if categories is None:
             return AchievementsSummary()
         total = earned = coins = experience = 0
@@ -216,14 +197,22 @@ class RouvyParser:
             total=total, earned=earned, coins_earned=coins, experience_earned=experience
         )
 
-    def trophies(self, payload: Payload) -> TrophiesSummary:
-        """Parse ``profile/trophies.data``."""
-        value = payload.find("trophies")
-        return TrophiesSummary(total=len(value) if isinstance(value, list) else 0)
+    def trophies(self, page: Fields) -> TrophiesSummary:
+        """Parse the trophies page."""
+        trophies = page.mapping("trophiesData")
+        if trophies is None:
+            return TrophiesSummary()
+        # The page lists only the first trophies; totalCount covers all of them
+        total = trophies.integer("totalCount")
+        return TrophiesSummary(total=len(trophies.records("trophies")) if total is None else total)
 
-    def friends(self, payload: Payload) -> FriendsSummary:
-        """Parse friend counts from any page that carries them."""
-        return self._friends(payload) or FriendsSummary()
+    def friends(self, page: Fields) -> FriendsSummary:
+        """Parse friend counts from the signed-in account."""
+        listed = page.mapping("friendsPromise")
+        return FriendsSummary(
+            total=(listed.integer("total") if listed else None) or 0,
+            online=page.integer("onlineFriendsCount") or 0,
+        )
 
     # Internals
 
@@ -244,7 +233,7 @@ class RouvyParser:
 
     @staticmethod
     def _event(item: Fields, *, joined_list: bool) -> Event:
-        """Build an Event from one list element (current or legacy shape)."""
+        """Build an Event from one list element."""
         session = item.mapping("session") or item
         return Event(
             event_id=item.text("id") or "",
@@ -275,22 +264,6 @@ class RouvyParser:
         if records:
             return tuple(v for v in (r.integer("value") for r in records) if v is not None)
         return tuple(round(v) for v in zone.numbers(key))
-
-    def _zones_from_profile(self, payload: Payload) -> TrainingZones:
-        """Fall back to the zone summary embedded in the user profile."""
-        profile = payload.find_fields("userProfile")
-        zones = profile.mapping("zones") if profile else None
-        power = zones.mapping("power") if zones else None
-        heart = zones.mapping("heartRate") if zones else None
-        return TrainingZones(
-            ftp_watts=profile.integer("ftp") if profile else None,
-            estimated_ftp_watts=profile.integer("estimateFtp") if profile else None,
-            max_heart_rate=profile.integer("maxHeartRate") if profile else None,
-            power_zones=self._zone_values(power, "values"),
-            power_zone_defaults=self._zone_values(power, "defaultValues"),
-            heart_rate_zones=self._zone_values(heart, "values"),
-            heart_rate_zone_defaults=self._zone_values(heart, "defaultValues"),
-        )
 
     @staticmethod
     def _activity(item: Fields) -> Activity:
@@ -337,12 +310,10 @@ class RouvyParser:
             activity_count=raw.integer("activityCount") or 0,
         )
 
-    def _career(self, payload: Payload) -> CareerProgress | None:
-        """Compute XP and level from ``careerData`` (object or single-element list)."""
-        raw = payload.find("careerData")
-        if isinstance(raw, list):
-            raw = raw[0] if raw else None
-        career = Fields.wrap(raw)
+    @staticmethod
+    def _career(page: Fields) -> CareerProgress | None:
+        """Compute XP and level from the career data."""
+        career = page.mapping("careerData")
         history = career.mapping("historyData") if career else None
         if career is None or history is None:
             return None
@@ -355,37 +326,3 @@ class RouvyParser:
         return CareerProgress(
             experience_points=points, level=sum(1 for t in thresholds if points >= t)
         )
-
-    def _friends(self, payload: Payload) -> FriendsSummary | None:
-        """Combine friend totals and online counts from wherever they appear."""
-        promise = payload.find_fields("friendsPromise")
-        total = promise.integer("total") if promise else None
-        if total is None:
-            count = payload.find("friendsCount")
-            total = count if isinstance(count, int) and not isinstance(count, bool) else None
-        listed = self._first_list(payload, _FRIEND_LIST_KEYS)
-        if total is None and listed:
-            total = len(listed)
-        online = payload.find("onlineFriendsCount")
-        if not isinstance(online, int) or isinstance(online, bool):
-            online = sum(1 for f in listed if self._is_online(f)) if listed else None
-        if total is None and online is None:
-            return None
-        return FriendsSummary(total=total or 0, online=online or 0)
-
-    @staticmethod
-    def _is_online(friend: Fields) -> bool:
-        """Return True when a friend entry reports an online status."""
-        if friend.flag("online"):
-            return True
-        status = friend.text("status")
-        return status is not None and status.lower() in _ONLINE_MARKERS
-
-    @staticmethod
-    def _first_list(payload: Payload, keys: tuple[str, ...]) -> list[Fields]:
-        """Return the first list found under any of the keys."""
-        for key in keys:
-            records = payload.find_records(key)
-            if records is not None:
-                return records
-        return []

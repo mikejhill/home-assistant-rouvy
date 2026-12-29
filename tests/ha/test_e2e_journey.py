@@ -15,8 +15,8 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.rouvy.const import CONF_EMAIL, CONF_PASSWORD, DOMAIN, UPDATE_INTERVAL
 from custom_components.rouvy.coordinator import RouvyRuntimeData
-from rouvy_api.config import Endpoint
 from tests.support.fake_rouvy import VALID_EMAIL, VALID_PASSWORD, FakeRouvy
+from tests.support.rouvy_payloads import Endpoint
 
 NEW_PASSWORD = "new-password-after-reset"
 
@@ -80,6 +80,4 @@ class TestUserJourney:
         assert await hass.config_entries.async_remove(entry.entry_id)
         await hass.async_block_till_done()
         assert hass.states.get("sensor.rouvy_weight") is None
-        assert all(
-            r.user_agent.startswith("home-assistant-rouvy/") for r in fake_rouvy.state.requests
-        )
+        assert all(r.user_agent.startswith("codapact-rouvy/") for r in fake_rouvy.state.requests)

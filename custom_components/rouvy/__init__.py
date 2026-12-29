@@ -29,16 +29,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:  # noqa:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: RouvyConfigEntry) -> bool:
-    """Log in, fetch the first snapshot, and set up platforms."""
-    connection = RouvyClientFactory.connect(hass, entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD])
-    entry.async_on_unload(connection.release)
-    coordinator = RouvyDataUpdateCoordinator(hass, entry, connection.client)
+    """Sign in, fetch the first snapshot, and set up platforms."""
+    client = await RouvyClientFactory.create(
+        hass, entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD]
+    )
+    coordinator = RouvyDataUpdateCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = RouvyRuntimeData(coordinator=coordinator, connection=connection)
+    entry.runtime_data = RouvyRuntimeData(coordinator=coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: RouvyConfigEntry) -> bool:
-    """Unload platforms; the session is released by the on-unload callback."""
+    """Unload platforms."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

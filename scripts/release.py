@@ -2,11 +2,12 @@
 # requires-python = ">=3.14"
 # dependencies = []
 # ///
-"""Prepare a release: bump every version string and move Unreleased changelog notes.
+"""Prepare a release: version strings, changelog notes, and the ZIP that HACS installs.
 
 Usage:
-    uv run scripts/release.py prepare 2.1.0     # edit files in place
-    uv run scripts/release.py notes 2.1.0       # print that version's changelog section
+    uv run scripts/release.py prepare 2.1.0          # edit files in place
+    uv run scripts/release.py notes 2.1.0            # print that version's changelog section
+    uv run scripts/release.py bundle dist/rouvy.zip  # pack the integration
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,14 +42,14 @@ class ReleaseFiles:
         return self.root / "pyproject.toml"
 
     @property
-    def library_version(self) -> Path:
-        """src/rouvy_api/_version.py."""
-        return self.root / "src" / "rouvy_api" / "_version.py"
+    def integration(self) -> Path:
+        """The folder Home Assistant loads."""
+        return self.root / "custom_components" / "rouvy"
 
     @property
     def manifest(self) -> Path:
         """The integration manifest."""
-        return self.root / "custom_components" / "rouvy" / "manifest.json"
+        return self.integration / "manifest.json"
 
     @property
     def changelog(self) -> Path:
@@ -71,11 +73,6 @@ class ReleasePreparer:
         changelog = self._promote_changelog(self._files.changelog.read_text(encoding="utf-8"))
         self._replace(
             self._files.pyproject, r'(?m)^version = "[^"]+"', f'version = "{self._version}"'
-        )
-        self._replace(
-            self._files.library_version,
-            r'__version__: Final = "[^"]+"',
-            f'__version__: Final = "{self._version}"',
         )
         manifest = json.loads(self._files.manifest.read_text(encoding="utf-8"))
         manifest["version"] = self._version
@@ -128,21 +125,40 @@ class ReleasePreparer:
         path.write_text(updated, encoding="utf-8", newline="\n")
 
 
+class IntegrationBundle:
+    """The ZIP of the integration folder attached to each release."""
+
+    def __init__(self, files: ReleaseFiles) -> None:
+        self._source = files.integration
+
+    def write(self, target: Path) -> None:
+        """Pack every file except bytecode, in a stable order."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(self._source.rglob("*")):
+                if path.is_file() and "__pycache__" not in path.parts:
+                    archive.write(path, path.relative_to(self._source).as_posix())
+
+
 class Application:
     """Command-line entry point."""
 
     @classmethod
     def main(cls) -> None:
-        """Run 'prepare' or 'notes' for a version."""
-        if len(sys.argv) != 3 or sys.argv[1] not in {"prepare", "notes"}:  # noqa: PLR2004
+        """Run one command."""
+        if len(sys.argv) != 3 or sys.argv[1] not in {"prepare", "notes", "bundle"}:  # noqa: PLR2004
             sys.stderr.write(__doc__ or "")
             sys.exit(2)
-        command, version = sys.argv[1], sys.argv[2]
+        command, argument = sys.argv[1], sys.argv[2]
+        files = ReleaseFiles(ROOT)
+        if command == "bundle":
+            IntegrationBundle(files).write(Path(argument))
+            return
         try:
-            preparer = ReleasePreparer(ReleaseFiles(ROOT), version)
+            preparer = ReleasePreparer(files, argument)
             if command == "prepare":
                 preparer.prepare()
-                sys.stdout.write(f"Prepared release {version}\n")
+                sys.stdout.write(f"Prepared release {argument}\n")
             else:
                 sys.stdout.write(preparer.notes())
         except ReleaseError as err:

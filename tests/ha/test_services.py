@@ -9,9 +9,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.rouvy.const import DOMAIN
 from custom_components.rouvy.services import QUERY_SERVICES, UPDATE_SERVICES
-from rouvy_api.config import Endpoint
 from tests.support.fake_rouvy import FakeRouvy
-from tests.support.rouvy_payloads import CHALLENGE_SLUG, EVENT_ID
+from tests.support.rouvy_payloads import CHALLENGE_SLUG, EVENT_ID, Endpoint
 
 type ServiceData = dict[str, str | int | float | list[int] | dict[str, str | float]]
 

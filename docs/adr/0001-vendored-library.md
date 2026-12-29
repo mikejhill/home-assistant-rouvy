@@ -1,6 +1,6 @@
 # ADR 0001: Vendor the library into the integration
 
-- Status: accepted
+- Status: superseded by [ADR 0003](0003-published-coda.md)
 - Date: 2026-10-10
 
 ## Context

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 from types import ModuleType
 
@@ -60,7 +61,6 @@ def checkout(tmp_path: Path) -> Path:
     """
     for relative in (
         "pyproject.toml",
-        "src/rouvy_api/_version.py",
         "custom_components/rouvy/manifest.json",
     ):
         target = tmp_path / relative
@@ -74,13 +74,12 @@ class TestPrepare:
     """Version bumps and changelog promotion."""
 
     def test_bumps_every_version(self, release: ModuleType, checkout: Path) -> None:
-        """pyproject, the library, and the manifest all get the new version."""
+        """Pyproject and the manifest both get the new version."""
         files = release.ReleaseFiles(checkout)
 
         release.ReleasePreparer(files, "9.8.7", today="2030-01-02").prepare()
 
         assert 'version = "9.8.7"' in files.pyproject.read_text(encoding="utf-8")
-        assert '__version__: Final = "9.8.7"' in files.library_version.read_text(encoding="utf-8")
         assert json.loads(files.manifest.read_text(encoding="utf-8"))["version"] == "9.8.7"
 
     def test_promotes_unreleased_notes(self, release: ModuleType, checkout: Path) -> None:
@@ -132,3 +131,17 @@ class TestPrepare:
             f"## [{version}]" in text
             or "### " in text.split("## [Unreleased]", 1)[1].split("\n## ", 1)[0]
         )
+
+
+class TestBundle:
+    """The ZIP that HACS installs."""
+
+    def test_packs_the_integration_at_its_root(self, release: ModuleType, tmp_path: Path) -> None:
+        """Every integration file is included without its parent folders or bytecode."""
+        target = tmp_path / "dist" / "rouvy.zip"
+
+        release.IntegrationBundle(release.ReleaseFiles(ROOT)).write(target)
+
+        names = zipfile.ZipFile(target).namelist()
+        assert {"manifest.json", "client.py", "translations/en.json"} <= set(names)
+        assert not any("__pycache__" in name for name in names)

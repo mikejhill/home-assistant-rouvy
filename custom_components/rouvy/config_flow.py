@@ -15,7 +15,7 @@ from homeassistant.helpers.selector import (
 
 from custom_components.rouvy.api import RouvyClientFactory
 from custom_components.rouvy.const import CONF_EMAIL, CONF_PASSWORD, DOMAIN, LOGGER
-from custom_components.rouvy.rouvy_api import (
+from custom_components.rouvy.exceptions import (
     RouvyAccountDisabledError,
     RouvyAuthenticationError,
     RouvyBlockedError,
@@ -121,16 +121,13 @@ class RouvyConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _validate(self, email: str, password: str) -> dict[str, str]:
         """Log in with the credentials and return form errors (empty on success)."""
-        try:
-            connection = RouvyClientFactory.connect(self.hass, email, password)
-        except ValueError:
+        if "@" not in email:
             return {"base": "invalid_auth"}
+        client = await RouvyClientFactory.create(self.hass, email, password)
         try:
-            await connection.client.validate_credentials()
+            await client.validate_credentials()
         except RouvyError as err:
             return {"base": self._error_key(err)}
-        finally:
-            connection.release()
         return {}
 
     @staticmethod

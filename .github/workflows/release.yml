@@ -85,8 +85,7 @@ jobs:
       run: |
         uv sync --locked
         uv run poe check
-        uv build
-        (cd custom_components/rouvy && zip -r ../../dist/rouvy.zip . -x '*/__pycache__/*')
+        uv run scripts/release.py bundle dist/rouvy.zip
         uv run scripts/release.py notes "$VERSION" > release-notes.md
         git diff --exit-code
       env:
