@@ -2,24 +2,34 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
-    cooldown:
-      default-days: 7
     schedule:
       interval: weekly
     commit-message:
-      prefix: "ci"
+      prefix: ci
+    # Major updates get their own PRs, so that one does not hold up the others.
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: uv
     directory: /
-    cooldown:
-      default-days: 7
     schedule:
       interval: weekly
     commit-message:
-      prefix: "build"
+      prefix: build
+      prefix-development: chore
     groups:
+      runtime:
+        dependency-type: production
+        update-types: [minor, patch]
       dev-tools:
         dependency-type: development
+        update-types: [minor, patch]
+    cooldown:
+      default-days: 7
     ignore:
       # pytest-homeassistant-custom-component pins exact pytest and pytest-asyncio
       # versions; bumping either on its own makes the lockfile unresolvable and fails
