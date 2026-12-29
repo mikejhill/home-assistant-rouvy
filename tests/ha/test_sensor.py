@@ -43,7 +43,7 @@ EXPECTED_STATES = {
     "sensor.rouvy_yearly_distance": "60.00005",
     "sensor.rouvy_yearly_elevation": "500.05",
     "sensor.rouvy_last_activity": "Route 1",
-    "sensor.rouvy_last_activity_distance": "9.00005",
+    "sensor.rouvy_last_activity_distance": "10.10005",
     "sensor.rouvy_last_activity_date": "2026-01-31T10:00:00+00:00",
     "sensor.rouvy_active_challenges": "1",
     "sensor.rouvy_completed_challenges": "1",

@@ -98,8 +98,6 @@ class TestFixtureSanitizer:
         }
         page: EncodedValue = {
             "activities": [activity],
-            "message": "You finished Somewhere Hilly",
-            "webActionUrl": "https://example.com/activity/990101-abcdef",
         }
 
         payload = _sanitize(sanitizer, page)
@@ -113,24 +111,107 @@ class TestFixtureSanitizer:
                 "total": {"distM": 10100.05, "kCal": 303},
             }
         ]
-        assert payload.find("message") == "You finished Route 1"
-        assert payload.find("webActionUrl") == "https://example.invalid/action"
 
     def test_history_is_replaced(self, sanitizer: ModuleType) -> None:
-        """Totals, notification times, and level times are replaced."""
+        """Yearly and monthly totals and level times are replaced."""
         page: EncodedValue = {
             "yearly": [{"type": "Distance", "value": 4321.5}],
             "monthly": [{"type": "Distance", "value": 21.5}],
-            "notification": {"id": "n-1", "userImpression": None, "createdAt": "1999-01-01"},
             "history": {"level-1": "1999-01-01 01:02:03"},
+            "sublevels": [{"points": 5, "completed": "1999-01-01 01:02:03"}],
         }
 
         payload = _sanitize(sanitizer, page)
 
         assert payload.find("yearly") == [{"type": "Distance", "value": 60000.05}]
         assert payload.find("monthly") == [{"type": "Distance", "value": 15000.05}]
-        assert payload.find("createdAt") == "2026-01-31T11:00:00.000000"
         assert payload.find("history") == {"level-1": "2026-01-01 10:00:00"}
+        assert payload.find("sublevels") == [{"points": 5, "completed": "2026-01-01 10:00:00"}]
+
+    def test_notification_is_replaced(self, sanitizer: ModuleType) -> None:
+        """A notification does not keep the activity it is about."""
+        teaser: dict[str, EncodedValue] = {
+            "title": "Somewhere Hilly",
+            "imageUrl": "https://example.com/routes/77777/thumbnail.png",
+            "actions": [{"webActionUrl": "https://example.com/activity/990101-abcdef"}],
+        }
+        notification: dict[str, EncodedValue] = {
+            "id": "n-1",
+            "userImpression": None,
+            "createdAt": "1999-01-01",
+            "notificationCenter": {"message": "You finished", "teaser": teaser},
+        }
+
+        payload = _sanitize(sanitizer, {"notification": notification})
+
+        assert payload.find("notification") == {
+            "id": "notification",
+            "userImpression": None,
+            "createdAt": "2026-01-31T11:00:00.000000",
+            "notificationCenter": {
+                "message": "Message",
+                "teaser": {
+                    "title": "Notification",
+                    "imageUrl": "https://example.invalid/media.jpg",
+                    "actions": [{"webActionUrl": "https://example.invalid/action"}],
+                },
+            },
+        }
+
+    def test_weekly_statistics_are_replaced(self, sanitizer: ModuleType) -> None:
+        """Weekly results are replaced, and zero stays zero."""
+        week: dict[str, EncodedValue] = {
+            "activityTypeStats": {
+                "ride": {"distM": 21000, "activityCount": 7},
+                "workout": {"distM": 0, "activityCount": 0},
+            },
+            "metrics": [{"title": "Rides", "value": 7}],
+        }
+
+        payload = _sanitize(sanitizer, {"data": {"0": week}})
+
+        assert payload.find("activityTypeStats") == {
+            "ride": {"distM": 10000, "activityCount": 2},
+            "workout": {"distM": 0, "activityCount": 0},
+        }
+        assert payload.find("metrics") == [{"title": "Rides", "value": 10}]
+
+    def test_zone_settings_are_replaced(self, sanitizer: ModuleType) -> None:
+        """Zone settings are replaced, but not the zone boundaries in percent."""
+        power: dict[str, EncodedValue] = {"value": 333, "estimateValue": 75, "zones": [55, 75]}
+        heart_rate: dict[str, EncodedValue] = {"value": 201, "zones": [60, 65]}
+        config: dict[str, EncodedValue] = {"power": power, "heartRate": heart_rate}
+
+        payload = _sanitize(sanitizer, {"config": config})
+
+        assert payload.find("config") == {
+            "power": {"value": 210, "estimateValue": 210, "zones": [55, 75]},
+            "heartRate": {"value": 185, "zones": [60, 65]},
+        }
+
+    def test_shared_values_are_not_changed_elsewhere(self, sanitizer: ModuleType) -> None:
+        """A field that happens to hold the same value keeps it, and key names stay."""
+        page: EncodedValue = {
+            "userProfile": {"weight": 75, "firstName": "training"},
+            "zones": [55, 75],
+            "training": "WORKOUT",
+        }
+
+        payload = _sanitize(sanitizer, page)
+
+        assert payload.find("weight") == 72
+        assert payload.find("firstName") == "redacted"
+        assert payload.find("zones") == [55, 75]
+        assert payload.find("training") == "WORKOUT"
+
+    def test_captured_values_do_not_stay_in_the_text(self, sanitizer: ModuleType) -> None:
+        """A replaced value is not left behind as an unused entry."""
+        text = TurboStreamEncoder().encode({"userProfile": PROFILE})
+
+        cleaned = sanitizer.FixtureSanitizer(text).sanitize()
+
+        captured = [str(v) for v in PROFILE.values() if not isinstance(v, datetime)]
+        assert [value for value in captured if value in cleaned] == []
 
     @pytest.mark.parametrize("fixture", sorted(FIXTURES_DIR.glob("*.txt")), ids=lambda p: p.name)
     def test_committed_fixture_is_sanitized(self, sanitizer: ModuleType, fixture: Path) -> None:
