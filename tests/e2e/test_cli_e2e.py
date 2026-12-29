@@ -68,7 +68,7 @@ class TestCliProcess:
         code, out, _ = await cli.run("--json", "profile")
 
         assert code == 0
-        assert json.loads(out)["max_heart_rate"] == 190
+        assert json.loads(out)["max_heart_rate"] == 185
 
     async def test_events(self, cli: CliProcess) -> None:
         """Events lists events soonest first."""

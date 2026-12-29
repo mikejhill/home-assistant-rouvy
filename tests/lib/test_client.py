@@ -123,7 +123,7 @@ class TestSessionRenewal:
 
         zones = await rouvy_client.get_training_zones()
 
-        assert zones.max_heart_rate == 190
+        assert zones.max_heart_rate == 185
         assert fake_rouvy.state.login_count == 2
 
     async def test_concurrent_reads_share_one_login(
@@ -223,7 +223,7 @@ class TestReads:
 
     async def test_all_reads(self, rouvy_client: RouvyClient) -> None:
         """Reads parse the fake portal's responses."""
-        assert (await rouvy_client.get_user_profile()).max_heart_rate == 190
+        assert (await rouvy_client.get_user_profile()).max_heart_rate == 185
         assert (await rouvy_client.get_training_zones()).power_zones[0] == 55
         assert len(await rouvy_client.get_connected_apps()) == 17
         assert len((await rouvy_client.get_profile_overview()).recent_activities) == 10
@@ -261,7 +261,7 @@ class TestWrites:
         assert fake_rouvy.state.posts_to(Endpoint.USER_SETTINGS_ACTION)[-1] == {
             "intent": "update-units",
             "weight": "80.5",
-            "height": "178.0",
+            "height": "175.0",
             "units": "METRIC",
         }
 
@@ -309,9 +309,9 @@ class TestWrites:
             "username": "test-rider",
             "firstName": "Ada",
             "lastName": "",
-            "gender": "MALE",
-            "countryIsoCode": "US",
-            "timezone": "America/New_York",
+            "gender": "FEMALE",
+            "countryIsoCode": "NL",
+            "timezone": "Europe/Amsterdam",
             "language": "cs",
             "dateOfBirth": "1990-01-01",
         }
@@ -419,8 +419,8 @@ class TestWrites:
         assert heart == {
             "type": "heartRate",
             "zones": "[60,70,80]",
-            "oldValue": "190",
-            "value": "190",
+            "oldValue": "185",
+            "value": "185",
         }
 
     async def test_manual_ftp_zones_keep_value(
@@ -454,7 +454,7 @@ class TestWrites:
 
         assert fake_rouvy.state.posts_to(Endpoint.ZONES)[-1] == {
             "type": "heartRate",
-            "oldValue": "190",
+            "oldValue": "185",
             "value": "185",
             "zones": "[60,65,75,82,89,94]",
         }
@@ -524,4 +524,4 @@ class TestConfiguration:
         ) as client:
             profile = await client.get_user_profile()
 
-        assert profile.max_heart_rate == 190
+        assert profile.max_heart_rate == 185

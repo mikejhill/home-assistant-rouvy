@@ -34,7 +34,7 @@ class TestDiagnostics:
         assert isinstance(snapshot, dict)
         assert isinstance(snapshot["profile"], dict)
         assert snapshot["profile"]["email"] == REDACTED
-        assert snapshot["profile"]["weight_kg"] == 85.0
+        assert snapshot["profile"]["weight_kg"] == 72.0
 
     def test_export_before_first_refresh(self) -> None:
         """No snapshot exports as None."""
