@@ -153,10 +153,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.target.outputs.tag }}
         run: |
-          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets')
+          # The tag endpoint hides drafts; read the release by id for asset ids and states.
+          id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq '.assets')
           for f in release-files/*; do
             name=$(basename "$f")
-            have=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .digest // empty' <<< "$assets")
+            # Remove an empty placeholder left by a failed upload, then upload again.
+            for asset in $(jq -r --arg n "$name" '.[] | select(.name == $n and .state != "uploaded") | .id' <<< "$assets"); do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset"
+            done
+            have=$(jq -r --arg n "$name" '.[] | select(.name == $n and .state == "uploaded") | .digest // empty' <<< "$assets")
             want="sha256:$(sha256sum "$f" | cut -d' ' -f1)"
             if [ -z "$have" ]; then
               gh release upload "$TAG" "$f" --repo "$GITHUB_REPOSITORY"
@@ -169,7 +175,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.target.outputs.tag }}
         run: |
-          pre=false; [[ "$TAG" == *-* ]] && pre=true
-          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease="$pre" --draft=false
+          # An assignment of its own, so a failed lookup fails the step.
+          release=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,databaseId)
+          if [ "$(jq -r .isDraft <<< "$release")" = true ]; then
+            # make_latest=legacy: a late recovery of an older tag does not become Latest.
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$(jq -r .databaseId <<< "$release")" \
+              -F draft=false -f make_latest=legacy > /dev/null
           fi
