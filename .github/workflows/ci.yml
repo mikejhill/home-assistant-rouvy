@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  # Also the release's recovery path: it must run every test job.
   workflow_dispatch:
   push:
     branches: [main]
@@ -13,7 +14,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Each push to main gets its own group: a release waits for its commit's run, so
+  # a later push must not cancel or replace it.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:

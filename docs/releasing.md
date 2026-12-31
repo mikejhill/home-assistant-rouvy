@@ -15,8 +15,9 @@ offers the GitHub release to users as an update.
 3. The pull request runs the same checks as any other. With the repository
    variable `RELEASE_AUTO_MERGE` set to `true`, it merges itself when they pass.
 4. The merge creates the tag `vX.Y.Z` and a draft release. The tag starts the
-   workflow again, which builds that commit, runs every offline check, attests
-   the wheel, sdist, and integration ZIP, attaches them, and publishes the release.
+   workflow again, which waits for `main`'s CI run on that commit, stops unless it
+   passed, builds that commit, attests the wheel, sdist, and integration ZIP, attaches
+   them, and publishes the release.
 
 To choose a version yourself, add the footer `Release-As: 3.0.0` to a commit.
 
@@ -41,6 +42,9 @@ That reuses the files it already built:
 ```bash
 gh run rerun <run id> --failed
 ```
+
+If it stopped because CI failed, re-run CI's failed jobs first. If the commit has
+no CI run, start one with `gh workflow run ci.yml --ref vX.Y.Z`.
 
 If those files have expired, run the workflow again on the same tag. It rebuilds
 them, never creates a tag or a release, and stops if a file differs from one
