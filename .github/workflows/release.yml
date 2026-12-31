@@ -2,7 +2,7 @@ name: Release
 # Release Please keeps one release PR open from Conventional Commits on main. Merging
 # it tags vX.Y.Z as the release App and creates a draft GitHub Release. The App's tag
 # push starts this workflow on the tag, which builds once from exactly the tagged
-# commit, runs every offline check, attests provenance, attaches the wheel, sdist, and
+# commit once main's CI has passed on it, attests provenance, attaches the wheel, sdist, and
 # integration ZIP, and publishes the release. HACS then offers it as an update.
 #
 # Recovery only: `gh workflow run release.yml --ref vX.Y.Z` repeats build to publish for
@@ -71,9 +71,18 @@ jobs:
             echo "::error::no GitHub release for $tag"; exit 1; }
           { echo "tag=$tag"; echo "sha=$GITHUB_SHA"; } >> "$GITHUB_OUTPUT"
 
+  # Nothing is built or published until CI has passed on exactly this commit. The
+  # release PR's merge already started that run on main.
+  require-ci:
+    name: CI
+    needs: target
+    uses: mikejhill/workflows/.github/workflows/require-ci.yml@9ca144c4dd81da731d04e48ae1155753c721945a # v1.2.0
+    permissions:
+      actions: read
+
   build:
     name: Build and verify
-    needs: target
+    needs: [target, require-ci]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -106,7 +115,6 @@ jobs:
           if wrong:
               raise SystemExit(f"Expected {want}, found {wrong}")
           PY
-      - run: uv run poe check
       - run: uv build
       - name: Zip the integration
         # Fixed times and order, so a recovery run builds the same bytes.
