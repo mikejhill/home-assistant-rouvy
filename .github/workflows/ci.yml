@@ -210,7 +210,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          while [ "$SECONDS" -lt 1500 ]; do
+          while [ "$SECONDS" -lt 1860 ]; do
             waits=$(timeout 60 gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" --jq '
               .check_runs[] | select(.app.slug == "github-actions" and (.name | startswith("Analyze (")))
               | if .status == "completed" then (.completed_at | fromdate) + 30 - now | ceil else 10 end') || waits=10
