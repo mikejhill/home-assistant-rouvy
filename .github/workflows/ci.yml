@@ -211,12 +211,12 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           while [ "$SECONDS" -lt 1500 ]; do
-            wait=$(timeout 30 gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" --jq '
-              [.check_runs[] | select(.app.slug == "github-actions" and (.name | startswith("Analyze (")))
-                | if .status == "completed" then (.completed_at | fromdate) + 30 - now else 10 end]
-              | max | if . then ceil else "none" end') || wait=10
+            waits=$(timeout 60 gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" --jq '
+              .check_runs[] | select(.app.slug == "github-actions" and (.name | startswith("Analyze (")))
+              | if .status == "completed" then (.completed_at | fromdate) + 30 - now | ceil else 10 end') || waits=10
+            wait=$(sort -n <<< "$waits" | tail -n 1)
             # The analysis may not be listed yet; after a minute there is none to wait for.
-            if [ "$wait" = none ]; then wait=$((SECONDS < 60 ? 10 : 0)); fi
+            if [ -z "$wait" ]; then wait=$((SECONDS < 60 ? 10 : 0)); fi
             [ "$wait" -gt 0 ] || exit 0
             sleep "$wait"
           done
