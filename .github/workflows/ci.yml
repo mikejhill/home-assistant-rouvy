@@ -182,7 +182,9 @@ jobs:
     if: always()
     needs: [commit-lint, quality, test, performance, hassfest, hacs, audit, build, docs, markdown]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 35
+    permissions:
+      checks: read
     steps:
       - name: Verify every required job completed successfully
         env:
@@ -200,3 +202,20 @@ jobs:
           if bad:
               raise SystemExit("Required CI did not pass: " + ", ".join(bad))
           PY
+      # GitHub can miss a waiting auto-merge when the last required check ends within
+      # seconds of the CodeQL analysis. So this check ends at least 30 seconds after it.
+      - name: Let code scanning settle
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for _ in $(seq 180); do
+            wait=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" --jq '
+              [.check_runs[] | select(.app.slug == "github-actions" and (.name | startswith("Analyze (")))
+                | if .status == "completed" then (.completed_at | fromdate) + 30 - now else 10 end]
+              | max // 0 | ceil') || wait=10
+            [ "$wait" -gt 0 ] || exit 0
+            sleep "$wait"
+          done
+          echo "::warning::CodeQL is still running; a waiting auto-merge may need a push"
