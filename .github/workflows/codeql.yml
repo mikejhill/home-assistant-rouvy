@@ -44,3 +44,16 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
+
+  # GitHub applies the code-scanning rule a few seconds after the analysis ends, but
+  # looks at a waiting auto-merge only when a check reports. Without this later report,
+  # a green pull request can stay open. Never make it a required check.
+  settle:
+    name: Code scanning settled
+    needs: analyze
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: sleep 60
