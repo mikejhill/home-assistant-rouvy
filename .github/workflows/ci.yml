@@ -210,11 +210,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          for _ in $(seq 180); do
-            wait=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" --jq '
+          while [ "$SECONDS" -lt 1500 ]; do
+            wait=$(timeout 30 gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/check-runs?per_page=100" --jq '
               [.check_runs[] | select(.app.slug == "github-actions" and (.name | startswith("Analyze (")))
                 | if .status == "completed" then (.completed_at | fromdate) + 30 - now else 10 end]
-              | max // 0 | ceil') || wait=10
+              | max | if . then ceil else "none" end') || wait=10
+            # The analysis may not be listed yet; after a minute there is none to wait for.
+            if [ "$wait" = none ]; then wait=$((SECONDS < 60 ? 10 : 0)); fi
             [ "$wait" -gt 0 ] || exit 0
             sleep "$wait"
           done
